@@ -15,7 +15,13 @@ interface DetectedVisionFood {
 }
 
 const PLACEHOLDER_KEY = "your_gemini_api_key_here";
-const PREFERRED_GEMINI_MODELS = ["gemini-3.8-flash", "gemini-2.5-flash"] as const;
+const PREFERRED_GEMINI_MODELS = [
+  "gemini-flash-latest",
+  "gemini-3.8-flash",
+  "gemini-3.6-flash",
+  "gemini-3.5-flash-lite",
+  "gemini-flash-lite-latest",
+] as const;
 
 function resolveGeminiKey(): string | null {
   const candidates = [
@@ -62,38 +68,55 @@ Return STRICT JSON ONLY (no markdown fences) matching this exact schema:
 }`;
 }
 
-async function discoverAvailableFlashModel(apiKey: string, excludeModels: Set<string>): Promise<string | null> {
+function scoreGeminiModel(name: string): number {
+  let score = 0;
+  if (name === "gemini-flash-latest") score += 1000;
+  if (name.includes("flash")) score += 500;
+  if (!name.includes("lite")) score += 100;
+  if (!name.includes("preview") && !name.includes("exp")) score += 50;
+  const verMatch = name.match(/gemini-(\d+)(?:\.(\d+))?/);
+  if (verMatch) {
+    score += Number(verMatch[1]) * 20 + Number(verMatch[2] || 0) * 2;
+  }
+  return score;
+}
+
+async function discoverAvailableFlashModels(
+  apiKey: string,
+  excludeModels: Set<string>
+): Promise<string[]> {
   try {
-    const res = await fetch("https://generativelanguage.googleapis.com/v1beta/models?pageSize=50", {
+    const res = await fetch("https://generativelanguage.googleapis.com/v1beta/models?pageSize=100", {
       headers: { "x-goog-api-key": apiKey },
     });
-    if (!res.ok) return null;
+    if (!res.ok) return [];
     const data = await res.json();
     const models: Array<{ name?: string; supportedGenerationMethods?: string[] }> = Array.isArray(data?.models)
       ? data.models
       : [];
 
-    const candidates = models
+    return models
       .filter((m) => {
         const shortName = (m.name || "").replace(/^models\//, "");
         const methods = m.supportedGenerationMethods || [];
         return (
           methods.includes("generateContent") &&
-          shortName.includes("gemini") &&
+          shortName.startsWith("gemini-") &&
           shortName.includes("flash") &&
+          !shortName.includes("omni") &&
           !shortName.includes("tts") &&
           !shortName.includes("image") &&
           !shortName.includes("audio") &&
           !shortName.includes("embedding") &&
+          !shortName.includes("robotics") &&
+          !shortName.includes("computer-use") &&
           !excludeModels.has(shortName)
         );
       })
       .map((m) => (m.name || "").replace(/^models\//, ""))
-      .sort((a, b) => b.localeCompare(a));
-
-    return candidates[0] || null;
+      .sort((a, b) => scoreGeminiModel(b) - scoreGeminiModel(a));
   } catch {
-    return null;
+    return [];
   }
 }
 
@@ -107,15 +130,6 @@ async function invokeGeminiGenerateContent(
   const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
     model
   )}:generateContent`;
-
-  const generationConfig: Record<string, unknown> = {
-    responseMimeType: "application/json",
-    temperature: 0.15,
-  };
-
-  if (model.startsWith("gemini-3") || model.startsWith("gemini-4")) {
-    generationConfig.thinkingConfig = { thinkingLevel: "low" };
-  }
 
   return fetch(endpoint, {
     method: "POST",
@@ -137,7 +151,10 @@ async function invokeGeminiGenerateContent(
           ],
         },
       ],
-      generationConfig,
+      generationConfig: {
+        responseMimeType: "application/json",
+        temperature: 0.15,
+      },
     }),
   });
 }
@@ -157,6 +174,7 @@ async function callGeminiVision(
   let lastErrorMessage = "Gemini Vision request failed.";
   const triedModels = new Set<string>();
   const modelQueue: string[] = [...PREFERRED_GEMINI_MODELS];
+  let didDiscover = false;
 
   for (let i = 0; i < modelQueue.length; i++) {
     const model = modelQueue[i];
@@ -180,22 +198,27 @@ async function callGeminiVision(
         // keep status text
       }
       lastErrorMessage = errDetail;
+      console.warn(`[analyze-meal] Model ${model} failed (${response.status}): ${errDetail}`);
 
-      const isModelUnavailable =
-        response.status === 404 ||
-        response.status >= 500 ||
-        /no longer available|not found|not supported for generateContent/i.test(errDetail);
+      const isInvalidApiKey =
+        response.status === 401 ||
+        response.status === 403 ||
+        /api key not valid|permission denied/i.test(errDetail);
 
-      if (isModelUnavailable) {
-        if (i === modelQueue.length - 1) {
-          const discovered = await discoverAvailableFlashModel(apiKey, triedModels);
-          if (discovered) {
-            modelQueue.push(discovered);
+      if (isInvalidApiKey) {
+        throw new Error(errDetail);
+      }
+
+      if (!didDiscover) {
+        didDiscover = true;
+        const discovered = await discoverAvailableFlashModels(apiKey, triedModels);
+        for (const candidate of discovered) {
+          if (!triedModels.has(candidate) && !modelQueue.includes(candidate)) {
+            modelQueue.push(candidate);
           }
         }
-        continue;
       }
-      throw new Error(errDetail);
+      continue;
     }
 
     const apiData = await response.json();
