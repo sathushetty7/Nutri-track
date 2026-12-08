@@ -15,7 +15,7 @@ interface DetectedVisionFood {
 }
 
 const PLACEHOLDER_KEY = "your_gemini_api_key_here";
-const GEMINI_MODELS = ["gemini-2.5-flash", "gemini-2.0-flash"] as const;
+const PREFERRED_GEMINI_MODELS = ["gemini-3.8-flash", "gemini-2.5-flash"] as const;
 
 function resolveGeminiKey(req?: NextRequest): string | null {
   const headerKey = req?.headers.get("x-gemini-api-key")?.trim();
@@ -59,6 +59,86 @@ Return STRICT JSON ONLY (no markdown fences) matching this exact schema:
 }`;
 }
 
+async function discoverAvailableFlashModel(apiKey: string, excludeModels: Set<string>): Promise<string | null> {
+  try {
+    const res = await fetch("https://generativelanguage.googleapis.com/v1beta/models?pageSize=50", {
+      headers: { "x-goog-api-key": apiKey },
+    });
+    if (!res.ok) return null;
+    const data = await res.json();
+    const models: Array<{ name?: string; supportedGenerationMethods?: string[] }> = Array.isArray(data?.models)
+      ? data.models
+      : [];
+
+    const candidates = models
+      .filter((m) => {
+        const shortName = (m.name || "").replace(/^models\//, "");
+        const methods = m.supportedGenerationMethods || [];
+        return (
+          methods.includes("generateContent") &&
+          shortName.includes("gemini") &&
+          shortName.includes("flash") &&
+          !shortName.includes("tts") &&
+          !shortName.includes("image") &&
+          !shortName.includes("audio") &&
+          !shortName.includes("embedding") &&
+          !excludeModels.has(shortName)
+        );
+      })
+      .map((m) => (m.name || "").replace(/^models\//, ""))
+      .sort((a, b) => b.localeCompare(a));
+
+    return candidates[0] || null;
+  } catch {
+    return null;
+  }
+}
+
+async function invokeGeminiGenerateContent(
+  apiKey: string,
+  model: string,
+  promptText: string,
+  base64Data: string,
+  mimeType: string
+) {
+  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+    model
+  )}:generateContent`;
+
+  const generationConfig: Record<string, unknown> = {
+    responseMimeType: "application/json",
+    temperature: 0.15,
+  };
+
+  if (model.startsWith("gemini-3") || model.startsWith("gemini-4")) {
+    generationConfig.thinkingConfig = { thinkingLevel: "low" };
+  }
+
+  return fetch(endpoint, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "x-goog-api-key": apiKey,
+    },
+    body: JSON.stringify({
+      contents: [
+        {
+          parts: [
+            { text: promptText },
+            {
+              inlineData: {
+                mimeType,
+                data: base64Data,
+              },
+            },
+          ],
+        },
+      ],
+      generationConfig,
+    }),
+  });
+}
+
 async function callGeminiVision(
   apiKey: string,
   base64Data: string,
@@ -72,35 +152,21 @@ async function callGeminiVision(
 }> {
   const promptText = buildVisionPrompt(mode);
   let lastErrorMessage = "Gemini Vision request failed.";
+  const triedModels = new Set<string>();
+  const modelQueue: string[] = [...PREFERRED_GEMINI_MODELS];
 
-  for (const model of GEMINI_MODELS) {
-    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(
-      apiKey
-    )}`;
+  for (let i = 0; i < modelQueue.length; i++) {
+    const model = modelQueue[i];
+    if (triedModels.has(model)) continue;
+    triedModels.add(model);
 
-    const response = await fetch(endpoint, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        contents: [
-          {
-            parts: [
-              { text: promptText },
-              {
-                inlineData: {
-                  mimeType,
-                  data: base64Data,
-                },
-              },
-            ],
-          },
-        ],
-        generationConfig: {
-          responseMimeType: "application/json",
-          temperature: 0.15,
-        },
-      }),
-    });
+    const response = await invokeGeminiGenerateContent(
+      apiKey,
+      model,
+      promptText,
+      base64Data,
+      mimeType
+    );
 
     if (!response.ok) {
       let errDetail = `${response.status} ${response.statusText}`;
@@ -112,15 +178,30 @@ async function callGeminiVision(
       }
       lastErrorMessage = errDetail;
 
-      // Retry next model only for model availability / transient server errors
-      if (response.status === 404 || response.status >= 500) {
+      const isModelUnavailable =
+        response.status === 404 ||
+        response.status >= 500 ||
+        /no longer available|not found|not supported for generateContent/i.test(errDetail);
+
+      if (isModelUnavailable) {
+        if (i === modelQueue.length - 1) {
+          const discovered = await discoverAvailableFlashModel(apiKey, triedModels);
+          if (discovered) {
+            modelQueue.push(discovered);
+          }
+        }
         continue;
       }
       throw new Error(errDetail);
     }
 
     const apiData = await response.json();
-    const candidateText: string | undefined = apiData?.candidates?.[0]?.content?.parts?.[0]?.text;
+    const parts: Array<{ text?: string; thought?: boolean }> =
+      apiData?.candidates?.[0]?.content?.parts || [];
+    const candidateText =
+      parts.find((p) => !p.thought && typeof p.text === "string")?.text ||
+      parts.find((p) => typeof p.text === "string")?.text;
+
     if (!candidateText) {
       lastErrorMessage = "Gemini returned an empty vision response.";
       continue;
