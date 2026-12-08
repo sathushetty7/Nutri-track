@@ -13,8 +13,6 @@ interface ImageUploaderProps {
   onClear: () => void;
   selectedImage: string | null;
   isAnalyzing: boolean;
-  geminiApiKey?: string;
-  onOpenKeyModal: () => void;
 }
 
 export function ImageUploader({
@@ -23,8 +21,6 @@ export function ImageUploader({
   onClear,
   selectedImage,
   isAnalyzing,
-  geminiApiKey,
-  onOpenKeyModal,
 }: ImageUploaderProps) {
   const [captureMode, setCaptureMode] = useState<"none" | "camera" | "live">("none");
   const [dragActive, setDragActive] = useState(false);
@@ -78,8 +74,6 @@ export function ImageUploader({
   if (captureMode === "live") {
     return (
       <LiveAICamera
-        geminiApiKey={geminiApiKey}
-        onOpenKeyModal={onOpenKeyModal}
         onLockResult={(result) => {
           setCaptureMode("none");
           onLiveScanResult(result);

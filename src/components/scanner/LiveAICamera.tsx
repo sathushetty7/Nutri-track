@@ -11,7 +11,6 @@ import {
   Pause,
   Play,
   CheckCircle2,
-  KeyRound,
   SwitchCamera,
   ScanLine,
 } from "lucide-react";
@@ -26,15 +25,11 @@ export interface LiveScanResult {
 }
 
 interface LiveAICameraProps {
-  geminiApiKey?: string;
-  onOpenKeyModal: () => void;
   onLockResult: (result: LiveScanResult) => void;
   onCancel: () => void;
 }
 
 export function LiveAICamera({
-  geminiApiKey,
-  onOpenKeyModal,
   onLockResult,
   onCancel,
 }: LiveAICameraProps) {
@@ -52,8 +47,7 @@ export function LiveAICamera({
   const [missingKey, setMissingKey] = useState(false);
   const [scanError, setScanError] = useState<string | null>(null);
 
-  const effectiveMissingKey = missingKey && !geminiApiKey?.trim();
-  const isAutoLive = !userPaused && !effectiveMissingKey;
+  const isAutoLive = !userPaused && !missingKey;
 
   const [liveItems, setLiveItems] = useState<DetectedFoodItem[]>([]);
   const [liveMeta, setLiveMeta] = useState<{
@@ -202,14 +196,9 @@ export function LiveAICamera({
     abortControllerRef.current = controller;
 
     try {
-      const headers: Record<string, string> = { "Content-Type": "application/json" };
-      if (geminiApiKey && geminiApiKey.trim()) {
-        headers["x-gemini-api-key"] = geminiApiKey.trim();
-      }
-
       const res = await fetch("/api/analyze-meal", {
         method: "POST",
-        headers,
+        headers: { "Content-Type": "application/json" },
         signal: controller.signal,
         body: JSON.stringify({
           imageBase64: frameBase64,
@@ -251,11 +240,11 @@ export function LiveAICamera({
       isScanningRef.current = false;
       setIsScanning(false);
     }
-  }, [cameraError, captureFrameBase64, geminiApiKey, isInitializing]);
+  }, [cameraError, captureFrameBase64, isInitializing]);
 
   // Live continuous AI scan loop (every 3 seconds when enabled)
   useEffect(() => {
-    if (!isAutoLive || isInitializing || cameraError || effectiveMissingKey) return;
+    if (!isAutoLive || isInitializing || cameraError || missingKey) return;
 
     const initialTimer = setTimeout(() => {
       scanCurrentFrame();
@@ -269,7 +258,7 @@ export function LiveAICamera({
       clearTimeout(initialTimer);
       clearInterval(interval);
     };
-  }, [isAutoLive, isInitializing, cameraError, effectiveMissingKey, scanCurrentFrame]);
+  }, [isAutoLive, isInitializing, cameraError, missingKey, scanCurrentFrame]);
 
   const handleLockAndReview = () => {
     const frame = captureFrameBase64() || liveMeta?.lastFrame;
@@ -295,14 +284,14 @@ export function LiveAICamera({
         <div className="flex items-center gap-2">
           <span
             className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold tracking-wide uppercase ${
-              isAutoLive && !effectiveMissingKey && !cameraError
+              isAutoLive && !missingKey && !cameraError
                 ? "bg-emerald-500/20 text-emerald-300 border border-emerald-400/40"
                 : "bg-white/10 text-gray-300 border border-white/15"
             }`}
           >
             <span
               className={`w-2 h-2 rounded-full ${
-                isAutoLive && !effectiveMissingKey && !cameraError
+                isAutoLive && !missingKey && !cameraError
                   ? "bg-emerald-400 animate-pulse"
                   : "bg-gray-400"
               }`}
@@ -392,30 +381,24 @@ export function LiveAICamera({
               </div>
             )}
 
-            {/* Missing API Key Overlay */}
-            {effectiveMissingKey && (
+            {/* Missing Server Configuration Overlay */}
+            {missingKey && (
               <div className="absolute inset-0 bg-black/80 backdrop-blur-xs flex flex-col items-center justify-center p-6 text-center">
-                <KeyRound className="w-9 h-9 text-amber-400 mb-2.5" />
+                <AlertCircle className="w-9 h-9 text-amber-400 mb-2.5" />
                 <h4 className="font-bold text-sm text-white mb-1">
-                  Connect Gemini API Key for Live AI
+                  Server Gemini Vision Key Not Set
                 </h4>
                 <p className="text-xs text-gray-300 max-w-xs mb-4">
-                  Live camera identification streams frames directly to Gemini Vision so it can recognize real foods in real time.
+                  Add <code className="text-emerald-300">GEMINI_API_KEY</code> once in your server environment variables (Render Dashboard or <code className="text-emerald-300">.env.local</code>) so Live AI works automatically for all users.
                 </p>
-                <Button
-                  size="sm"
-                  variant="primary"
-                  onClick={onOpenKeyModal}
-                  leftIcon={<KeyRound className="w-3.5 h-3.5" />}
-                  className="bg-emerald-600 hover:bg-emerald-500"
-                >
-                  Enter Gemini API Key
+                <Button size="sm" variant="secondary" onClick={onCancel}>
+                  Back to Photo Scanner
                 </Button>
               </div>
             )}
 
             {/* Bottom status bar inside viewfinder */}
-            {!isInitializing && !effectiveMissingKey && (
+            {!isInitializing && !missingKey && (
               <div className="absolute bottom-3 left-3 right-3 flex items-center justify-between gap-2 bg-black/65 backdrop-blur-xs px-3 py-2 rounded-lg text-[11px] border border-white/10">
                 <span className="truncate text-gray-200">
                   {liveMeta?.description || "Point camera at your meal — AI identifies items automatically"}

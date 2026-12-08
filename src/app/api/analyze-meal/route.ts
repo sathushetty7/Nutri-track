@@ -17,14 +17,17 @@ interface DetectedVisionFood {
 const PLACEHOLDER_KEY = "your_gemini_api_key_here";
 const PREFERRED_GEMINI_MODELS = ["gemini-3.8-flash", "gemini-2.5-flash"] as const;
 
-function resolveGeminiKey(req?: NextRequest): string | null {
-  const headerKey = req?.headers.get("x-gemini-api-key")?.trim();
-  if (headerKey && headerKey !== PLACEHOLDER_KEY) {
-    return headerKey;
-  }
-  const envKey = process.env.GEMINI_API_KEY?.trim();
-  if (envKey && envKey !== PLACEHOLDER_KEY) {
-    return envKey;
+function resolveGeminiKey(): string | null {
+  const candidates = [
+    process.env.GEMINI_API_KEY,
+    process.env.GOOGLE_API_KEY,
+    process.env.GOOGLE_GENERATIVE_AI_API_KEY,
+  ];
+  for (const raw of candidates) {
+    const trimmed = raw?.trim();
+    if (trimmed && trimmed !== PLACEHOLDER_KEY) {
+      return trimmed;
+    }
   }
   return null;
 }
@@ -227,14 +230,10 @@ async function callGeminiVision(
   throw new Error(lastErrorMessage);
 }
 
-export async function GET(req: NextRequest) {
-  const envKey = process.env.GEMINI_API_KEY?.trim();
-  const serverConfigured = Boolean(envKey && envKey !== PLACEHOLDER_KEY);
-  const headerConfigured = Boolean(resolveGeminiKey(req));
-
+export async function GET() {
+  const configured = Boolean(resolveGeminiKey());
   return NextResponse.json({
-    serverConfigured,
-    configured: serverConfigured || headerConfigured,
+    configured,
   });
 }
 
@@ -276,7 +275,7 @@ export async function POST(req: NextRequest) {
     }
 
     const geminiMimeType = cleanMimeType === "image/jpg" ? "image/jpeg" : cleanMimeType;
-    const geminiKey = resolveGeminiKey(req);
+    const geminiKey = resolveGeminiKey();
 
     let rawDetectedFoods: DetectedVisionFood[] = [];
     let providerUsed = "calibrated_heuristic";
@@ -313,9 +312,9 @@ export async function POST(req: NextRequest) {
           success: false,
           code: "MISSING_API_KEY",
           aiConfigured: false,
-          error: "Live AI requires a Gemini API key. Add your key in the scanner or set GEMINI_API_KEY in .env.local.",
+          error: "Live AI is not configured on the server yet. Set GEMINI_API_KEY in your server environment variables.",
         },
-        { status: 400 }
+        { status: 503 }
       );
     } else {
       // Static photo demo fallback when no GEMINI_API_KEY is set
