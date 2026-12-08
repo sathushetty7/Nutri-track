@@ -11,12 +11,161 @@ interface DetectedVisionFood {
   protein?: number;
   carbohydrates?: number;
   fat?: number;
+  fiber?: number;
+}
+
+const PLACEHOLDER_KEY = "your_gemini_api_key_here";
+const GEMINI_MODELS = ["gemini-2.5-flash", "gemini-2.0-flash"] as const;
+
+function resolveGeminiKey(req?: NextRequest): string | null {
+  const headerKey = req?.headers.get("x-gemini-api-key")?.trim();
+  if (headerKey && headerKey !== PLACEHOLDER_KEY) {
+    return headerKey;
+  }
+  const envKey = process.env.GEMINI_API_KEY?.trim();
+  if (envKey && envKey !== PLACEHOLDER_KEY) {
+    return envKey;
+  }
+  return null;
+}
+
+function buildVisionPrompt(mode: "live" | "photo"): string {
+  const liveGuidance =
+    mode === "live"
+      ? "This is a live camera frame. If no food or beverage is clearly visible in the frame, return an empty foods array [] and set description to 'Point the camera clearly at your meal to identify items.'"
+      : "Inspect this meal photo closely and identify all distinct food items, dishes, sides, and beverages visible.";
+
+  return `You are a precision nutrition computer-vision assistant.
+${liveGuidance}
+Identify each visible food item accurately (including Indian, regional, and global dishes, fruits, snacks, and drinks).
+Estimate realistic serving unit, weight in grams, and nutritional macros per serving.
+Return STRICT JSON ONLY (no markdown fences) matching this exact schema:
+{
+  "mealTitle": "Short 2-5 word meal title (e.g. Masala Dosa & Sambar, Grilled Chicken Bowl)",
+  "description": "Short 1-sentence description of what is visible on the plate",
+  "foods": [
+    {
+      "foodName": "Common recognizable name (e.g. Chapati / Roti, Steamed White Rice, Yellow Dal Tadka, Boiled Egg, Apple)",
+      "servingUnit": "standard portion unit such as piece, cup, katori, bowl, slice, or plate",
+      "weightGrams": 150,
+      "confidenceScore": 0.92,
+      "calories": 195,
+      "protein": 5.2,
+      "carbohydrates": 32.0,
+      "fat": 4.5,
+      "fiber": 2.4
+    }
+  ]
+}`;
+}
+
+async function callGeminiVision(
+  apiKey: string,
+  base64Data: string,
+  mimeType: string,
+  mode: "live" | "photo"
+): Promise<{
+  foods: DetectedVisionFood[];
+  description: string;
+  mealTitle?: string;
+  modelUsed: string;
+}> {
+  const promptText = buildVisionPrompt(mode);
+  let lastErrorMessage = "Gemini Vision request failed.";
+
+  for (const model of GEMINI_MODELS) {
+    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(
+      apiKey
+    )}`;
+
+    const response = await fetch(endpoint, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        contents: [
+          {
+            parts: [
+              { text: promptText },
+              {
+                inlineData: {
+                  mimeType,
+                  data: base64Data,
+                },
+              },
+            ],
+          },
+        ],
+        generationConfig: {
+          responseMimeType: "application/json",
+          temperature: 0.15,
+        },
+      }),
+    });
+
+    if (!response.ok) {
+      let errDetail = `${response.status} ${response.statusText}`;
+      try {
+        const errJson = await response.json();
+        errDetail = errJson?.error?.message || errDetail;
+      } catch {
+        // keep status text
+      }
+      lastErrorMessage = errDetail;
+
+      // Retry next model only for model availability / transient server errors
+      if (response.status === 404 || response.status >= 500) {
+        continue;
+      }
+      throw new Error(errDetail);
+    }
+
+    const apiData = await response.json();
+    const candidateText: string | undefined = apiData?.candidates?.[0]?.content?.parts?.[0]?.text;
+    if (!candidateText) {
+      lastErrorMessage = "Gemini returned an empty vision response.";
+      continue;
+    }
+
+    const cleanedText = candidateText
+      .trim()
+      .replace(/^```json\s*/i, "")
+      .replace(/^```\s*/i, "")
+      .replace(/```$/i, "")
+      .trim();
+
+    const parsed = JSON.parse(cleanedText);
+    const foods = Array.isArray(parsed.foods) ? parsed.foods : [];
+    return {
+      foods,
+      description: parsed.description || "Identified via Gemini Live Vision",
+      mealTitle: parsed.mealTitle,
+      modelUsed: model,
+    };
+  }
+
+  throw new Error(lastErrorMessage);
+}
+
+export async function GET(req: NextRequest) {
+  const envKey = process.env.GEMINI_API_KEY?.trim();
+  const serverConfigured = Boolean(envKey && envKey !== PLACEHOLDER_KEY);
+  const headerConfigured = Boolean(resolveGeminiKey(req));
+
+  return NextResponse.json({
+    serverConfigured,
+    configured: serverConfigured || headerConfigured,
+  });
 }
 
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
-    const { imageBase64, mimeType, fileName } = body;
+    const { imageBase64, mimeType, fileName, mode = "photo" } = body as {
+      imageBase64?: string;
+      mimeType?: string;
+      fileName?: string;
+      mode?: "live" | "photo";
+    };
 
     if (!imageBase64) {
       return NextResponse.json(
@@ -35,91 +184,64 @@ export async function POST(req: NextRequest) {
 
     // Clean base64 string
     const base64Data = imageBase64.includes(",") ? imageBase64.split(",")[1] : imageBase64;
-    const cleanMimeType = mimeType || "image/jpeg";
+    const cleanMimeType = (mimeType || "image/jpeg").toLowerCase();
 
     const allowedMimeTypes = ["image/jpeg", "image/png", "image/webp", "image/heic", "image/jpg"];
-    if (!allowedMimeTypes.includes(cleanMimeType.toLowerCase())) {
+    if (!allowedMimeTypes.includes(cleanMimeType)) {
       return NextResponse.json(
         { success: false, error: `Unsupported image format (${cleanMimeType}). Please upload a JPG, PNG, or WebP photo.` },
         { status: 415 }
       );
     }
 
+    const geminiMimeType = cleanMimeType === "image/jpg" ? "image/jpeg" : cleanMimeType;
+    const geminiKey = resolveGeminiKey(req);
+
     let rawDetectedFoods: DetectedVisionFood[] = [];
-    let providerUsed = "heuristic_vision";
+    let providerUsed = "calibrated_heuristic";
+    let modelUsed: string | undefined;
     let analysisNotes = "";
+    let mealTitle: string | undefined;
+    let aiConfigured = false;
 
-    const geminiKey = process.env.GEMINI_API_KEY;
-
-    if (geminiKey && geminiKey.trim() !== "" && geminiKey !== "your_gemini_api_key_here") {
+    if (geminiKey) {
+      aiConfigured = true;
       try {
-        // Call Google Gemini Vision model
-        const geminiEndpoint = `https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key=${geminiKey}`;
-
-        const promptText = `
-You are a precision nutrition computer-vision assistant.
-Inspect this meal photo closely. Identify all distinct food items present on the plate or in the meal.
-Return a STRICT JSON response ONLY without markdown backticks, matching this exact schema:
-{
-  "foods": [
-    {
-      "foodName": "Common recognizable name of the food (e.g. Chapati / Roti, Steamed White Rice, Yellow Dal Tadka, Paneer Curry, Salad, Boiled Egg, Grilled Chicken, etc.)",
-      "servingUnit": "standard portion name like piece, cup, bowl, or plate",
-      "weightGrams": realistic estimated weight in grams as a number,
-      "confidenceScore": confidence between 0.50 and 0.99
-    }
-  ],
-  "description": "Short 1-sentence description of the meal"
-}
-`;
-
-        const response = await fetch(geminiEndpoint, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            contents: [
-              {
-                parts: [
-                  { text: promptText },
-                  {
-                    inlineData: {
-                      mimeType: cleanMimeType,
-                      data: base64Data,
-                    },
-                  },
-                ],
-              },
-            ],
-            generationConfig: {
-              responseMimeType: "application/json",
-              temperature: 0.2,
-            },
-          }),
-        });
-
-        if (response.ok) {
-          const apiData = await response.json();
-          const candidateText = apiData?.candidates?.[0]?.content?.parts?.[0]?.text;
-          if (candidateText) {
-            const parsed = JSON.parse(candidateText.trim());
-            if (Array.isArray(parsed.foods) && parsed.foods.length > 0) {
-              rawDetectedFoods = parsed.foods;
-              providerUsed = "gemini_vision";
-              analysisNotes = parsed.description || "Identified via Gemini 1.5 Multi-Modal Vision";
-            }
-          }
-        }
-      } catch (geminiErr) {
-        console.error("Gemini Vision API error, falling back to heuristic vision engine:", geminiErr);
+        const visionResult = await callGeminiVision(geminiKey, base64Data, geminiMimeType, mode);
+        rawDetectedFoods = visionResult.foods;
+        providerUsed = "gemini_vision";
+        modelUsed = visionResult.modelUsed;
+        analysisNotes = visionResult.description;
+        mealTitle = visionResult.mealTitle;
+      } catch (geminiErr: unknown) {
+        const err = geminiErr as Error;
+        console.error("Gemini Vision API error:", err);
+        return NextResponse.json(
+          {
+            success: false,
+            code: "GEMINI_API_ERROR",
+            aiConfigured: true,
+            error: err?.message || "Gemini Vision failed to analyze the image. Please check your API key and retry.",
+          },
+          { status: 502 }
+        );
       }
-    }
-
-    // If Gemini key is not configured or returned no foods, utilize intelligent meal heuristic detection
-    if (rawDetectedFoods.length === 0) {
+    } else if (mode === "live") {
+      return NextResponse.json(
+        {
+          success: false,
+          code: "MISSING_API_KEY",
+          aiConfigured: false,
+          error: "Live AI requires a Gemini API key. Add your key in the scanner or set GEMINI_API_KEY in .env.local.",
+        },
+        { status: 400 }
+      );
+    } else {
+      // Static photo demo fallback when no GEMINI_API_KEY is set
       providerUsed = "calibrated_heuristic";
-      analysisNotes = "Analyzed with NutriTrack Vision Engine (calibrated for Indian & balanced meals).";
+      analysisNotes =
+        "Demo heuristic mode (connect a Gemini API key for real pixel-level photo identification).";
 
-      // Intelligent heuristic selection based on file context or varied staple combinations
       const lowerName = (fileName || "").toLowerCase();
 
       if (lowerName.includes("dosa") || lowerName.includes("idli")) {
@@ -141,7 +263,6 @@ Return a STRICT JSON response ONLY without markdown backticks, matching this exa
           { foodName: "Kachumber / Green Salad", servingUnit: "plate", weightGrams: 100, confidenceScore: 0.87 },
         ];
       } else {
-        // Classic wholesome balanced Indian thali meal
         rawDetectedFoods = [
           { foodName: "Chapati / Roti", servingUnit: "piece (medium)", weightGrams: 70, confidenceScore: 0.96 },
           { foodName: "Yellow Dal Tadka / Fry", servingUnit: "katori / bowl", weightGrams: 150, confidenceScore: 0.92 },
@@ -153,18 +274,19 @@ Return a STRICT JSON response ONLY without markdown backticks, matching this exa
 
     // ARCHITECTURE RULE:
     // Food image -> Vision identification -> Nutrition database lookup -> Portion adjustment -> Nutrition calculation -> User review
+    const timestamp = Date.now();
     const finalItems: DetectedFoodItem[] = rawDetectedFoods.map((detected, idx) => {
       const verifiedMatch = findMatchingVerifiedFood(detected.foodName);
 
       if (verifiedMatch) {
-        const grams = detected.weightGrams || verifiedMatch.gramsPerUnit || 100;
+        const grams = Number(detected.weightGrams) > 0 ? Number(detected.weightGrams) : verifiedMatch.gramsPerUnit || 100;
         const calculated = calculateNutritionFromGrams(verifiedMatch, grams);
 
         return {
-          id: `item-${Date.now()}-${idx}`,
+          id: `item-${timestamp}-${idx}`,
           foodName: verifiedMatch.name,
           matchedFoodId: verifiedMatch.id,
-          quantity: Math.max(1, Math.round(grams / verifiedMatch.gramsPerUnit * 10) / 10),
+          quantity: Math.max(0.5, Math.round((grams / verifiedMatch.gramsPerUnit) * 10) / 10),
           servingUnit: verifiedMatch.defaultUnit,
           weightGrams: grams,
           calories: calculated.calories,
@@ -172,24 +294,24 @@ Return a STRICT JSON response ONLY without markdown backticks, matching this exa
           carbohydrates: calculated.carbs,
           fat: calculated.fat,
           fiber: calculated.fiber,
-          confidenceScore: detected.confidenceScore || 0.90,
+          confidenceScore: detected.confidenceScore || 0.9,
           source: "verified_db" as const,
         };
       }
 
-      // If no verified match in database: use AI estimated values and label explicitly
-      const fallbackGrams = detected.weightGrams || 100;
+      const fallbackGrams = Number(detected.weightGrams) > 0 ? Number(detected.weightGrams) : 100;
       return {
-        id: `item-${Date.now()}-${idx}`,
+        id: `item-${timestamp}-${idx}`,
         foodName: detected.foodName,
         quantity: 1,
         servingUnit: detected.servingUnit || "portion",
         weightGrams: fallbackGrams,
-        calories: detected.calories || Math.round(fallbackGrams * 1.5),
-        protein: detected.protein || Math.round(fallbackGrams * 0.05 * 10) / 10,
-        carbohydrates: detected.carbohydrates || Math.round(fallbackGrams * 0.2 * 10) / 10,
-        fat: detected.fat || Math.round(fallbackGrams * 0.04 * 10) / 10,
-        confidenceScore: detected.confidenceScore || 0.75,
+        calories: Math.round(Number(detected.calories) || fallbackGrams * 1.5),
+        protein: Math.round((Number(detected.protein) || fallbackGrams * 0.05) * 10) / 10,
+        carbohydrates: Math.round((Number(detected.carbohydrates) || fallbackGrams * 0.2) * 10) / 10,
+        fat: Math.round((Number(detected.fat) || fallbackGrams * 0.04) * 10) / 10,
+        fiber: detected.fiber !== undefined ? Math.round(Number(detected.fiber) * 10) / 10 : undefined,
+        confidenceScore: detected.confidenceScore || 0.78,
         source: "ai_estimate" as const,
       };
     });
@@ -201,9 +323,13 @@ Return a STRICT JSON response ONLY without markdown backticks, matching this exa
 
     return NextResponse.json({
       success: true,
+      aiConfigured,
       provider: providerUsed,
+      model: modelUsed,
+      mealTitle,
       description: analysisNotes,
-      disclaimer: "Nutrition estimates are calculated from standard nutritional reference tables and computer vision heuristics. They are not medical advice and require user review.",
+      disclaimer:
+        "Nutrition estimates are calculated from standard nutritional reference tables and computer vision heuristics. They are not medical advice and require user review.",
       items: finalItems,
       summary: {
         totalCalories,

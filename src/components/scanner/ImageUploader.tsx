@@ -4,22 +4,29 @@ import React, { useState, useRef } from "react";
 import Image from "next/image";
 import { Button } from "../ui/Button";
 import { CameraCapture } from "./CameraCapture";
-import { UploadCloud, Camera, RefreshCw, Trash2, AlertCircle } from "lucide-react";
+import { LiveAICamera, LiveScanResult } from "./LiveAICamera";
+import { UploadCloud, Camera, RefreshCw, Trash2, AlertCircle, Sparkles, Radio } from "lucide-react";
 
 interface ImageUploaderProps {
   onImageSelected: (base64: string, fileInfo?: { name: string; type: string }) => void;
+  onLiveScanResult: (result: LiveScanResult) => void;
   onClear: () => void;
   selectedImage: string | null;
   isAnalyzing: boolean;
+  geminiApiKey?: string;
+  onOpenKeyModal: () => void;
 }
 
 export function ImageUploader({
   onImageSelected,
+  onLiveScanResult,
   onClear,
   selectedImage,
   isAnalyzing,
+  geminiApiKey,
+  onOpenKeyModal,
 }: ImageUploaderProps) {
-  const [isCameraActive, setIsCameraActive] = useState(false);
+  const [captureMode, setCaptureMode] = useState<"none" | "camera" | "live">("none");
   const [dragActive, setDragActive] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -27,13 +34,11 @@ export function ImageUploader({
   const handleFile = (file: File) => {
     setErrorMsg(null);
 
-    // Validate size (max 10MB)
     if (file.size > 10 * 1024 * 1024) {
       setErrorMsg("Image size exceeds 10MB. Please select a smaller photo.");
       return;
     }
 
-    // Validate mime type
     const validTypes = ["image/jpeg", "image/png", "image/webp", "image/heic", "image/jpg"];
     if (!validTypes.includes(file.type.toLowerCase())) {
       setErrorMsg("Unsupported file format. Please upload a JPG, PNG, or WebP image.");
@@ -70,14 +75,28 @@ export function ImageUploader({
     }
   };
 
-  if (isCameraActive) {
+  if (captureMode === "live") {
+    return (
+      <LiveAICamera
+        geminiApiKey={geminiApiKey}
+        onOpenKeyModal={onOpenKeyModal}
+        onLockResult={(result) => {
+          setCaptureMode("none");
+          onLiveScanResult(result);
+        }}
+        onCancel={() => setCaptureMode("none")}
+      />
+    );
+  }
+
+  if (captureMode === "camera") {
     return (
       <CameraCapture
         onCapture={(base64) => {
-          setIsCameraActive(false);
+          setCaptureMode("none");
           onImageSelected(base64, { name: "captured_meal.jpg", type: "image/jpeg" });
         }}
-        onCancel={() => setIsCameraActive(false)}
+        onCancel={() => setCaptureMode("none")}
       />
     );
   }
@@ -92,6 +111,7 @@ export function ImageUploader({
         onChange={(e) => {
           if (e.target.files && e.target.files[0]) {
             handleFile(e.target.files[0]);
+            e.target.value = "";
           }
         }}
       />
@@ -106,9 +126,28 @@ export function ImageUploader({
               sizes="(max-width: 768px) 100vw, 448px"
               className="object-cover"
             />
+
+            {isAnalyzing && (
+              <div className="absolute inset-0 bg-[#0F1F1A]/70 backdrop-blur-xs flex flex-col items-center justify-center text-white p-4 text-center">
+                <Sparkles className="w-8 h-8 text-emerald-300 animate-pulse mb-2" />
+                <p className="text-sm font-bold">Identifying food items...</p>
+                <p className="text-xs text-emerald-100/80 mt-0.5">
+                  Running direct multi-modal vision recognition
+                </p>
+              </div>
+            )}
           </div>
 
-          <div className="flex items-center gap-3 mt-4">
+          <div className="flex flex-wrap items-center justify-center gap-3 mt-4">
+            <Button
+              size="sm"
+              variant="secondary"
+              disabled={isAnalyzing}
+              onClick={() => setCaptureMode("live")}
+              leftIcon={<Radio className="w-3.5 h-3.5" />}
+            >
+              Switch to Live AI
+            </Button>
             <Button
               size="sm"
               variant="outline"
@@ -147,15 +186,25 @@ export function ImageUploader({
           </div>
 
           <h3 className="text-base font-bold text-[#173F35] mb-1">
-            Upload or capture your meal photo
+            Live AI Scan or Upload Meal Photo
           </h3>
-          <p className="text-xs text-[#78847C] max-w-sm mx-auto mb-6">
-            Drag and drop an image of your breakfast, lunch, dinner, or snack, or use your camera to snap a photo.
+          <p className="text-xs text-[#78847C] max-w-md mx-auto mb-6">
+            Use Direct Live AI to identify food items in real time through your camera, or upload/snap a photo for instant automatic identification.
           </p>
 
           <div className="flex flex-wrap items-center justify-center gap-3">
             <Button
               variant="primary"
+              size="md"
+              onClick={() => setCaptureMode("live")}
+              leftIcon={<Radio className="w-4 h-4 text-emerald-300" />}
+              className="bg-[#173F35] hover:bg-[#245B48]"
+            >
+              Live AI Camera
+            </Button>
+
+            <Button
+              variant="secondary"
               size="md"
               onClick={() => fileInputRef.current?.click()}
               leftIcon={<UploadCloud className="w-4 h-4" />}
@@ -164,9 +213,9 @@ export function ImageUploader({
             </Button>
 
             <Button
-              variant="secondary"
+              variant="outline"
               size="md"
-              onClick={() => setIsCameraActive(true)}
+              onClick={() => setCaptureMode("camera")}
               leftIcon={<Camera className="w-4 h-4" />}
             >
               Take Photo
@@ -174,7 +223,7 @@ export function ImageUploader({
           </div>
 
           <p className="text-[11px] text-[#78847C] mt-4">
-            Supports JPG, PNG, WebP up to 10MB
+            Auto-identifies immediately • Supports JPG, PNG, WebP up to 10MB
           </p>
         </div>
       )}

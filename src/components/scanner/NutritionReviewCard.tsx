@@ -6,11 +6,12 @@ import { Button } from "../ui/Button";
 import { DetectedFoodItem, MealType } from "@/types/nutrition";
 import { createMeal } from "@/lib/services/mealService";
 import { getCurrentUser } from "@/lib/services/authService";
-import { Check, AlertTriangle, Sparkles, Clock, Calendar } from "lucide-react";
+import { Check, AlertTriangle, Clock, Calendar } from "lucide-react";
 
 interface NutritionReviewCardProps {
   items: DetectedFoodItem[];
   imageUrl?: string;
+  suggestedMealName?: string;
   onSaved: () => void;
   isSaving: boolean;
   setIsSaving: (val: boolean) => void;
@@ -19,11 +20,13 @@ interface NutritionReviewCardProps {
 export function NutritionReviewCard({
   items,
   imageUrl,
+  suggestedMealName,
   onSaved,
   isSaving,
   setIsSaving,
 }: NutritionReviewCardProps) {
-  const [mealName, setMealName] = useState("Home-Cooked Meal");
+  const [customMealName, setCustomMealName] = useState<string | null>(null);
+  const mealName = customMealName !== null ? customMealName : suggestedMealName || "Home-Cooked Meal";
   const [mealType, setMealType] = useState<MealType>("lunch");
   const [mealDate, setMealDate] = useState(new Date().toISOString().split("T")[0]);
   const [mealTime, setMealTime] = useState(
@@ -115,7 +118,7 @@ export function NutritionReviewCard({
             <input
               type="text"
               value={mealName}
-              onChange={(e) => setMealName(e.target.value)}
+              onChange={(e) => setCustomMealName(e.target.value)}
               className="w-full px-3 py-2 rounded-xl border border-[#dbe2d8] text-sm focus:outline-none focus:ring-2 focus:ring-[#173F35]"
               placeholder="e.g. Lunch with Roti & Dal"
             />

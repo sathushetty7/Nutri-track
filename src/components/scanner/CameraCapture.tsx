@@ -11,13 +11,19 @@ interface CameraCaptureProps {
 
 export function CameraCapture({ onCapture, onCancel }: CameraCaptureProps) {
   const videoRef = useRef<HTMLVideoElement>(null);
-  const [stream, setStream] = useState<MediaStream | null>(null);
+  const streamRef = useRef<MediaStream | null>(null);
   const [cameraError, setCameraError] = useState<string | null>(null);
   const [isInitializing, setIsInitializing] = useState(true);
 
-  const startCamera = useCallback(async () => {
-    setIsInitializing(true);
-    setCameraError(null);
+  const stopStream = useCallback(() => {
+    if (streamRef.current) {
+      streamRef.current.getTracks().forEach((track) => track.stop());
+      streamRef.current = null;
+    }
+  }, []);
+
+  const connectCamera = useCallback(async (isCancelled?: () => boolean) => {
+    stopStream();
     try {
       if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
         throw new Error("Camera API is not supported in this browser environment.");
@@ -26,29 +32,73 @@ export function CameraCapture({ onCapture, onCancel }: CameraCaptureProps) {
         video: { facingMode: { ideal: "environment" }, width: { ideal: 1280 }, height: { ideal: 720 } },
         audio: false,
       });
-      setStream(mediaStream);
+      if (isCancelled?.()) {
+        mediaStream.getTracks().forEach((track) => track.stop());
+        return;
+      }
+      streamRef.current = mediaStream;
       if (videoRef.current) {
         videoRef.current.srcObject = mediaStream;
       }
+      setCameraError(null);
+      setIsInitializing(false);
     } catch (err: unknown) {
+      if (isCancelled?.()) return;
       const error = err as Error;
       console.warn("Camera access error:", error);
       setCameraError(
         error.message || "Unable to access device camera. Please check camera permissions or upload an image file."
       );
-    } finally {
       setIsInitializing(false);
     }
-  }, []);
+  }, [stopStream]);
+
+  const handleRetryCamera = useCallback(() => {
+    setIsInitializing(true);
+    setCameraError(null);
+    void connectCamera();
+  }, [connectCamera]);
 
   useEffect(() => {
-    startCamera();
-    return () => {
-      if (stream) {
-        stream.getTracks().forEach((track) => track.stop());
+    let cancelled = false;
+
+    const init = async () => {
+      stopStream();
+      try {
+        if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+          throw new Error("Camera API is not supported in this browser environment.");
+        }
+        const mediaStream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: { ideal: "environment" }, width: { ideal: 1280 }, height: { ideal: 720 } },
+          audio: false,
+        });
+        if (cancelled) {
+          mediaStream.getTracks().forEach((track) => track.stop());
+          return;
+        }
+        streamRef.current = mediaStream;
+        if (videoRef.current) {
+          videoRef.current.srcObject = mediaStream;
+        }
+        setCameraError(null);
+        setIsInitializing(false);
+      } catch (err: unknown) {
+        if (cancelled) return;
+        const error = err as Error;
+        console.warn("Camera access error:", error);
+        setCameraError(
+          error.message || "Unable to access device camera. Please check camera permissions or upload an image file."
+        );
+        setIsInitializing(false);
       }
     };
-  }, [startCamera, stream]);
+
+    void init();
+    return () => {
+      cancelled = true;
+      stopStream();
+    };
+  }, [stopStream]);
 
   const handleCapturePhoto = () => {
     if (!videoRef.current) return;
@@ -62,19 +112,18 @@ export function CameraCapture({ onCapture, onCancel }: CameraCaptureProps) {
     ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
 
     const base64Data = canvas.toDataURL("image/jpeg", 0.85);
-
-    // Stop camera stream
-    if (stream) {
-      stream.getTracks().forEach((track) => track.stop());
-    }
-
+    stopStream();
     onCapture(base64Data);
   };
 
   return (
     <div className="bg-black/90 rounded-2xl p-4 flex flex-col items-center justify-center relative overflow-hidden">
       <button
-        onClick={onCancel}
+        type="button"
+        onClick={() => {
+          stopStream();
+          onCancel();
+        }}
         className="absolute top-4 right-4 z-20 p-2 rounded-full bg-black/60 text-white hover:bg-black/80 transition-colors"
         aria-label="Close camera"
       >
@@ -87,7 +136,7 @@ export function CameraCapture({ onCapture, onCancel }: CameraCaptureProps) {
           <h4 className="font-bold text-base mb-1">Camera Unavailable</h4>
           <p className="text-xs text-gray-300 mb-5">{cameraError}</p>
           <div className="flex gap-2 justify-center">
-            <Button size="sm" variant="outline" onClick={startCamera} leftIcon={<RefreshCw className="w-3.5 h-3.5" />}>
+            <Button size="sm" variant="outline" onClick={handleRetryCamera} leftIcon={<RefreshCw className="w-3.5 h-3.5" />}>
               Retry
             </Button>
             <Button size="sm" variant="secondary" onClick={onCancel}>
