@@ -13,6 +13,7 @@ interface ImageUploaderProps {
   onClear: () => void;
   selectedImage: string | null;
   isAnalyzing: boolean;
+  analyzingLabel?: string | null;
 }
 
 export function ImageUploader({
@@ -21,6 +22,7 @@ export function ImageUploader({
   onClear,
   selectedImage,
   isAnalyzing,
+  analyzingLabel,
 }: ImageUploaderProps) {
   const [captureMode, setCaptureMode] = useState<"none" | "camera" | "live">("none");
   const [dragActive, setDragActive] = useState(false);
@@ -124,7 +126,9 @@ export function ImageUploader({
             {isAnalyzing && (
               <div className="absolute inset-0 bg-[#0F1F1A]/70 backdrop-blur-xs flex flex-col items-center justify-center text-white p-4 text-center">
                 <Sparkles className="w-8 h-8 text-emerald-300 animate-pulse mb-2" />
-                <p className="text-sm font-bold">Identifying food items...</p>
+                <p className="text-sm font-bold">
+                  {analyzingLabel || "Identifying food items..."}
+                </p>
                 <p className="text-xs text-emerald-100/80 mt-0.5">
                   Running direct multi-modal vision recognition
                 </p>

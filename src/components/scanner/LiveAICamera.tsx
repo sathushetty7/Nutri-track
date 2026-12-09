@@ -2,6 +2,7 @@
 
 import React, { useRef, useState, useEffect, useCallback } from "react";
 import { DetectedFoodItem } from "@/types/nutrition";
+import { classifyMealImageLocally } from "@/lib/ai/localFoodVision";
 import { Button } from "../ui/Button";
 import {
   Sparkles,
@@ -36,6 +37,7 @@ export function LiveAICamera({
   const videoRef = useRef<HTMLVideoElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const isScanningRef = useRef(false);
+  const preferLocalAiRef = useRef(false);
   const abortControllerRef = useRef<AbortController | null>(null);
 
   const [facingMode, setFacingMode] = useState<"environment" | "user">("environment");
@@ -44,10 +46,10 @@ export function LiveAICamera({
 
   const [userPaused, setUserPaused] = useState(false);
   const [isScanning, setIsScanning] = useState(false);
-  const [missingKey, setMissingKey] = useState(false);
+  const [scanStatusNote, setScanStatusNote] = useState<string | null>(null);
   const [scanError, setScanError] = useState<string | null>(null);
 
-  const isAutoLive = !userPaused && !missingKey;
+  const isAutoLive = !userPaused;
 
   const [liveItems, setLiveItems] = useState<DetectedFoodItem[]>([]);
   const [liveMeta, setLiveMeta] = useState<{
@@ -196,35 +198,62 @@ export function LiveAICamera({
     abortControllerRef.current = controller;
 
     try {
-      const res = await fetch("/api/analyze-meal", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        signal: controller.signal,
-        body: JSON.stringify({
-          imageBase64: frameBase64,
-          mimeType: "image/jpeg",
-          fileName: "live_camera_frame.jpg",
-          mode: "live",
-        }),
-      });
+      let resultPayload: {
+        items: DetectedFoodItem[];
+        description?: string;
+        mealTitle?: string;
+        provider?: string;
+        model?: string;
+      } | null = null;
 
-      const data = await res.json();
+      if (!preferLocalAiRef.current) {
+        const res = await fetch("/api/analyze-meal", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          signal: controller.signal,
+          body: JSON.stringify({
+            imageBase64: frameBase64,
+            mimeType: "image/jpeg",
+            fileName: "live_camera_frame.jpg",
+            mode: "live",
+          }),
+        });
 
-      if (!res.ok || !data.success) {
-        if (data?.code === "MISSING_API_KEY") {
-          setMissingKey(true);
-          return;
+        const data = await res.json();
+        if (res.ok && data.success && !data.useLocalAI) {
+          resultPayload = {
+            items: data.items || [],
+            description: data.description,
+            mealTitle: data.mealTitle,
+            provider: data.provider,
+            model: data.model,
+          };
+        } else if (data?.useLocalAI) {
+          preferLocalAiRef.current = true;
+        } else if (!res.ok || !data.success) {
+          throw new Error(data?.error || "Live AI scan failed.");
         }
-        throw new Error(data?.error || "Live AI scan failed.");
       }
 
-      setMissingKey(false);
-      setLiveItems(data.items || []);
+      if (!resultPayload) {
+        const localResult = await classifyMealImageLocally(frameBase64, {
+          mode: "live",
+          onProgress: (info) => {
+            if (typeof info.progress === "number") {
+              setScanStatusNote(`Loading built-in Food AI (${Math.round(info.progress)}%)...`);
+            }
+          },
+        });
+        setScanStatusNote(null);
+        resultPayload = localResult;
+      }
+
+      setLiveItems(resultPayload.items || []);
       setLiveMeta({
-        description: data.description,
-        mealTitle: data.mealTitle,
-        provider: data.provider,
-        model: data.model,
+        description: resultPayload.description,
+        mealTitle: resultPayload.mealTitle,
+        provider: resultPayload.provider,
+        model: resultPayload.model,
         lastFrame: frameBase64,
         updatedAt: new Date().toLocaleTimeString([], {
           hour: "2-digit",
@@ -235,6 +264,7 @@ export function LiveAICamera({
     } catch (err: unknown) {
       if ((err as Error)?.name === "AbortError") return;
       const error = err as Error;
+      setScanStatusNote(null);
       setScanError(error.message || "Live vision request failed.");
     } finally {
       isScanningRef.current = false;
@@ -244,7 +274,7 @@ export function LiveAICamera({
 
   // Live continuous AI scan loop (every 3 seconds when enabled)
   useEffect(() => {
-    if (!isAutoLive || isInitializing || cameraError || missingKey) return;
+    if (!isAutoLive || isInitializing || cameraError) return;
 
     const initialTimer = setTimeout(() => {
       scanCurrentFrame();
@@ -258,7 +288,7 @@ export function LiveAICamera({
       clearTimeout(initialTimer);
       clearInterval(interval);
     };
-  }, [isAutoLive, isInitializing, cameraError, missingKey, scanCurrentFrame]);
+  }, [isAutoLive, isInitializing, cameraError, scanCurrentFrame]);
 
   const handleLockAndReview = () => {
     const frame = captureFrameBase64() || liveMeta?.lastFrame;
@@ -284,14 +314,14 @@ export function LiveAICamera({
         <div className="flex items-center gap-2">
           <span
             className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold tracking-wide uppercase ${
-              isAutoLive && !missingKey && !cameraError
+              isAutoLive && !cameraError
                 ? "bg-emerald-500/20 text-emerald-300 border border-emerald-400/40"
                 : "bg-white/10 text-gray-300 border border-white/15"
             }`}
           >
             <span
               className={`w-2 h-2 rounded-full ${
-                isAutoLive && !missingKey && !cameraError
+                isAutoLive && !cameraError
                   ? "bg-emerald-400 animate-pulse"
                   : "bg-gray-400"
               }`}
@@ -381,27 +411,13 @@ export function LiveAICamera({
               </div>
             )}
 
-            {/* Missing Server Configuration Overlay */}
-            {missingKey && (
-              <div className="absolute inset-0 bg-black/80 backdrop-blur-xs flex flex-col items-center justify-center p-6 text-center">
-                <AlertCircle className="w-9 h-9 text-amber-400 mb-2.5" />
-                <h4 className="font-bold text-sm text-white mb-1">
-                  Server Gemini Vision Key Not Set
-                </h4>
-                <p className="text-xs text-gray-300 max-w-xs mb-4">
-                  Add <code className="text-emerald-300">GEMINI_API_KEY</code> once in your server environment variables (Render Dashboard or <code className="text-emerald-300">.env.local</code>) so Live AI works automatically for all users.
-                </p>
-                <Button size="sm" variant="secondary" onClick={onCancel}>
-                  Back to Photo Scanner
-                </Button>
-              </div>
-            )}
-
             {/* Bottom status bar inside viewfinder */}
-            {!isInitializing && !missingKey && (
+            {!isInitializing && (
               <div className="absolute bottom-3 left-3 right-3 flex items-center justify-between gap-2 bg-black/65 backdrop-blur-xs px-3 py-2 rounded-lg text-[11px] border border-white/10">
                 <span className="truncate text-gray-200">
-                  {liveMeta?.description || "Point camera at your meal — AI identifies items automatically"}
+                  {scanStatusNote ||
+                    liveMeta?.description ||
+                    "Point camera at your meal — AI identifies items automatically"}
                 </span>
                 {liveMeta?.updatedAt && (
                   <span className="text-emerald-300 shrink-0 font-mono">{liveMeta.updatedAt}</span>

@@ -254,19 +254,19 @@ async function callGeminiVision(
 }
 
 export async function GET() {
-  const configured = Boolean(resolveGeminiKey());
+  const serverGeminiConfigured = Boolean(resolveGeminiKey());
   return NextResponse.json({
-    configured,
+    configured: true,
+    serverGeminiConfigured,
   });
 }
 
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
-    const { imageBase64, mimeType, fileName, mode = "photo" } = body as {
+    const { imageBase64, mimeType, mode = "photo" } = body as {
       imageBase64?: string;
       mimeType?: string;
-      fileName?: string;
       mode?: "live" | "photo";
     };
 
@@ -300,79 +300,37 @@ export async function POST(req: NextRequest) {
     const geminiMimeType = cleanMimeType === "image/jpg" ? "image/jpeg" : cleanMimeType;
     const geminiKey = resolveGeminiKey();
 
+    if (!geminiKey) {
+      return NextResponse.json({
+        success: true,
+        useLocalAI: true,
+        aiConfigured: false,
+        reason: "Server Gemini key not set; using Built-in Food Vision AI.",
+      });
+    }
+
     let rawDetectedFoods: DetectedVisionFood[] = [];
-    let providerUsed = "calibrated_heuristic";
+    let providerUsed = "gemini_vision";
     let modelUsed: string | undefined;
     let analysisNotes = "";
     let mealTitle: string | undefined;
-    let aiConfigured = false;
 
-    if (geminiKey) {
-      aiConfigured = true;
-      try {
-        const visionResult = await callGeminiVision(geminiKey, base64Data, geminiMimeType, mode);
-        rawDetectedFoods = visionResult.foods;
-        providerUsed = "gemini_vision";
-        modelUsed = visionResult.modelUsed;
-        analysisNotes = visionResult.description;
-        mealTitle = visionResult.mealTitle;
-      } catch (geminiErr: unknown) {
-        const err = geminiErr as Error;
-        console.error("Gemini Vision API error:", err);
-        return NextResponse.json(
-          {
-            success: false,
-            code: "GEMINI_API_ERROR",
-            aiConfigured: true,
-            error: err?.message || "Gemini Vision failed to analyze the image. Please check your API key and retry.",
-          },
-          { status: 502 }
-        );
-      }
-    } else if (mode === "live") {
-      return NextResponse.json(
-        {
-          success: false,
-          code: "MISSING_API_KEY",
-          aiConfigured: false,
-          error: "Live AI is not configured on the server yet. Set GEMINI_API_KEY in your server environment variables.",
-        },
-        { status: 503 }
-      );
-    } else {
-      // Static photo demo fallback when no GEMINI_API_KEY is set
-      providerUsed = "calibrated_heuristic";
-      analysisNotes =
-        "Demo heuristic mode (connect a Gemini API key for real pixel-level photo identification).";
-
-      const lowerName = (fileName || "").toLowerCase();
-
-      if (lowerName.includes("dosa") || lowerName.includes("idli")) {
-        rawDetectedFoods = [
-          { foodName: "Steamed Idli", servingUnit: "piece (medium)", weightGrams: 90, confidenceScore: 0.94 },
-          { foodName: "Vegetable Sambar", servingUnit: "katori / bowl", weightGrams: 180, confidenceScore: 0.92 },
-          { foodName: "Fresh Coconut Chutney", servingUnit: "tbsp", weightGrams: 40, confidenceScore: 0.89 },
-        ];
-      } else if (lowerName.includes("salad") || lowerName.includes("fruit") || lowerName.includes("oat")) {
-        rawDetectedFoods = [
-          { foodName: "Rolled Oatmeal with Milk", servingUnit: "bowl", weightGrams: 200, confidenceScore: 0.95 },
-          { foodName: "Fresh Banana (Medium)", servingUnit: "piece", weightGrams: 118, confidenceScore: 0.92 },
-          { foodName: "Fresh Apple (Medium)", servingUnit: "piece", weightGrams: 150, confidenceScore: 0.88 },
-        ];
-      } else if (lowerName.includes("chicken") || lowerName.includes("egg") || lowerName.includes("protein")) {
-        rawDetectedFoods = [
-          { foodName: "Grilled Chicken Breast (Skinless)", servingUnit: "piece", weightGrams: 140, confidenceScore: 0.93 },
-          { foodName: "Steamed White Rice", servingUnit: "cup", weightGrams: 150, confidenceScore: 0.95 },
-          { foodName: "Kachumber / Green Salad", servingUnit: "plate", weightGrams: 100, confidenceScore: 0.87 },
-        ];
-      } else {
-        rawDetectedFoods = [
-          { foodName: "Chapati / Roti", servingUnit: "piece (medium)", weightGrams: 70, confidenceScore: 0.96 },
-          { foodName: "Yellow Dal Tadka / Fry", servingUnit: "katori / bowl", weightGrams: 150, confidenceScore: 0.92 },
-          { foodName: "Palak Paneer", servingUnit: "katori / bowl", weightGrams: 160, confidenceScore: 0.88 },
-          { foodName: "Cucumber Raita", servingUnit: "katori", weightGrams: 120, confidenceScore: 0.90 },
-        ];
-      }
+    try {
+      const visionResult = await callGeminiVision(geminiKey, base64Data, geminiMimeType, mode);
+      rawDetectedFoods = visionResult.foods;
+      providerUsed = "gemini_vision";
+      modelUsed = visionResult.modelUsed;
+      analysisNotes = visionResult.description;
+      mealTitle = visionResult.mealTitle;
+    } catch (geminiErr: unknown) {
+      const err = geminiErr as Error;
+      console.warn("Gemini Vision unavailable, routing to Built-in Food Vision AI:", err?.message);
+      return NextResponse.json({
+        success: true,
+        useLocalAI: true,
+        aiConfigured: true,
+        reason: err?.message || "Gemini Vision unavailable; using Built-in Food Vision AI.",
+      });
     }
 
     // ARCHITECTURE RULE:
@@ -426,7 +384,8 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json({
       success: true,
-      aiConfigured,
+      useLocalAI: false,
+      aiConfigured: true,
       provider: providerUsed,
       model: modelUsed,
       mealTitle,

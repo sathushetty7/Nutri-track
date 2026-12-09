@@ -7,6 +7,7 @@ import { ImageUploader } from "@/components/scanner/ImageUploader";
 import { LiveScanResult } from "@/components/scanner/LiveAICamera";
 import { DetectedFoodList } from "@/components/scanner/DetectedFoodList";
 import { NutritionReviewCard } from "@/components/scanner/NutritionReviewCard";
+import { classifyMealImageLocally } from "@/lib/ai/localFoodVision";
 import { DetectedFoodItem } from "@/types/nutrition";
 import { Button } from "@/components/ui/Button";
 import { Sparkles, ShieldCheck, RefreshCw, AlertCircle, Radio } from "lucide-react";
@@ -16,6 +17,7 @@ export default function MealScannerPage() {
   const [selectedImage, setSelectedImage] = useState<string | null>(null);
   const [fileInfo, setFileInfo] = useState<{ name: string; type: string } | undefined>();
   const [isAnalyzing, setIsAnalyzing] = useState(false);
+  const [analyzingLabel, setAnalyzingLabel] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
   const [analysisError, setAnalysisError] = useState<string | null>(null);
   const [detectedItems, setDetectedItems] = useState<DetectedFoodItem[]>([]);
@@ -27,7 +29,7 @@ export default function MealScannerPage() {
     aiConfigured?: boolean;
   } | null>(null);
 
-  const [isLiveAiReady, setIsLiveAiReady] = useState<boolean | null>(null);
+  const [isLiveAiReady, setIsLiveAiReady] = useState<boolean>(true);
 
   useEffect(() => {
     let active = true;
@@ -39,7 +41,7 @@ export default function MealScannerPage() {
       })
       .catch(() => {
         if (!active) return;
-        setIsLiveAiReady(false);
+        setIsLiveAiReady(true);
       });
 
     return () => {
@@ -49,39 +51,72 @@ export default function MealScannerPage() {
 
   const analyzePhoto = useCallback(async (imageBase64: string, info?: { name: string; type: string }) => {
     setIsAnalyzing(true);
+    setAnalyzingLabel("Identifying food items...");
     setAnalysisError(null);
 
     try {
-      const res = await fetch("/api/analyze-meal", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          imageBase64,
-          mimeType: info?.type || "image/jpeg",
-          fileName: info?.name || "meal_photo.jpg",
-          mode: "photo",
-        }),
-      });
+      let handledByServer = false;
 
-      const data = await res.json();
+      try {
+        const res = await fetch("/api/analyze-meal", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            imageBase64,
+            mimeType: info?.type || "image/jpeg",
+            fileName: info?.name || "meal_photo.jpg",
+            mode: "photo",
+          }),
+        });
 
-      if (!res.ok || !data.success) {
-        throw new Error(data.error || "Failed to analyze meal photo.");
+        const data = await res.json();
+
+        if (res.ok && data.success && !data.useLocalAI) {
+          handledByServer = true;
+          setDetectedItems(data.items || []);
+          setAnalysisMeta({
+            provider: data.provider,
+            model: data.model,
+            description: data.description,
+            mealTitle: data.mealTitle,
+            aiConfigured: true,
+          });
+        } else if (!res.ok && !data?.useLocalAI) {
+          throw new Error(data.error || "Failed to analyze meal photo.");
+        }
+      } catch (serverErr) {
+        // Fall through to built-in browser Food Vision AI if server AI isn't configured or unreachable
+        console.warn("Falling back to Built-in Food Vision AI:", serverErr);
       }
 
-      setDetectedItems(data.items || []);
-      setAnalysisMeta({
-        provider: data.provider,
-        model: data.model,
-        description: data.description,
-        mealTitle: data.mealTitle,
-        aiConfigured: data.aiConfigured,
-      });
+      if (!handledByServer) {
+        setAnalyzingLabel("Analyzing photo with Built-in Food AI...");
+        const localResult = await classifyMealImageLocally(imageBase64, {
+          mode: "photo",
+          onProgress: (progressInfo) => {
+            if (typeof progressInfo.progress === "number") {
+              setAnalyzingLabel(
+                `Loading Built-in Food AI (${Math.round(progressInfo.progress)}%)...`
+              );
+            }
+          },
+        });
+
+        setDetectedItems(localResult.items);
+        setAnalysisMeta({
+          provider: localResult.provider,
+          model: localResult.model,
+          description: localResult.description,
+          mealTitle: localResult.mealTitle,
+          aiConfigured: true,
+        });
+      }
     } catch (err: unknown) {
       const error = err as Error;
       setAnalysisError(error.message || "An error occurred during vision analysis. Please retry.");
     } finally {
       setIsAnalyzing(false);
+      setAnalyzingLabel(null);
     }
   }, []);
 
@@ -165,6 +200,7 @@ export default function MealScannerPage() {
             onLiveScanResult={handleLiveScanResult}
             onClear={handleClearImage}
             isAnalyzing={isAnalyzing}
+            analyzingLabel={analyzingLabel}
           />
 
           {/* Re-analyze trigger only if user wants to run analysis again manually */}
@@ -212,20 +248,14 @@ export default function MealScannerPage() {
             {/* Left Column: Editable Foods List */}
             <div className="lg:col-span-7 bg-white rounded-2xl border border-[#E2E8E2] p-5 shadow-xs space-y-4">
               {analysisMeta && (
-                <div
-                  className={`p-3 rounded-xl text-xs flex flex-wrap items-center justify-between gap-2 border ${
-                    analysisMeta.provider === "gemini_vision"
-                      ? "bg-[#E8F1E8]/70 border-[#d6e5d6] text-[#173F35]"
-                      : "bg-[#FEF3C7]/60 border-[#FDE68A] text-[#92400E]"
-                  }`}
-                >
+                <div className="p-3 rounded-xl text-xs flex flex-wrap items-center justify-between gap-2 border bg-[#E8F1E8]/70 border-[#d6e5d6] text-[#173F35]">
                   <div className="flex-1 min-w-0">
                     <strong>Detection Status:</strong> {analysisMeta.description}
                   </div>
                   <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-white border border-[#d6e5d6] text-[#173F35] shrink-0">
                     {analysisMeta.provider === "gemini_vision"
                       ? analysisMeta.model || "Gemini Vision"
-                      : "Calibrated Engine"}
+                      : analysisMeta.model || "Food-101 Vision AI"}
                   </span>
                 </div>
               )}
