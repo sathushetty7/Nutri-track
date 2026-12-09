@@ -1,4 +1,4 @@
-import { DetectedFoodItem } from "@/types/nutrition";
+import { DetectedFoodItem, ProteinConstituent } from "@/types/nutrition";
 import { findMatchingVerifiedFood, calculateNutritionFromGrams } from "@/lib/database/foodDatabase";
 
 export interface Food101NutritionSpec {
@@ -118,6 +118,99 @@ export const FOOD_101_NUTRITION: Record<string, Food101NutritionSpec> = {
   waffles: { displayName: "Waffles", servingUnit: "2 waffles", weightGrams: 150, calories: 410, protein: 10.5, carbs: 52.0, fat: 17.5, fiber: 2.0, family: "pastry" },
 };
 
+const DISH_PROTEIN_TEMPLATE: Record<string, Array<{ ingredient: string; share: number; category: ProteinConstituent["category"] }>> = {
+  spaghetti_bolognese: [
+    { ingredient: "Minced meat / sauce", share: 0.55, category: "animal" },
+    { ingredient: "Durum wheat pasta", share: 0.35, category: "grain" },
+    { ingredient: "Parmesan cheese", share: 0.1, category: "dairy" },
+  ],
+  spaghetti_carbonara: [
+    { ingredient: "Bacon / pancetta & egg yolk", share: 0.52, category: "animal" },
+    { ingredient: "Spaghetti pasta", share: 0.32, category: "grain" },
+    { ingredient: "Pecorino / Parmesan cheese", share: 0.16, category: "dairy" },
+  ],
+  macaroni_and_cheese: [
+    { ingredient: "Cheddar & cheese sauce", share: 0.62, category: "dairy" },
+    { ingredient: "Macaroni wheat pasta", share: 0.38, category: "grain" },
+  ],
+  lasagna: [
+    { ingredient: "Mozzarella & ricotta cheese", share: 0.45, category: "dairy" },
+    { ingredient: "Meat / tomato ragu", share: 0.38, category: "animal" },
+    { ingredient: "Lasagna pasta sheets", share: 0.17, category: "grain" },
+  ],
+  ravioli: [
+    { ingredient: "Cheese / meat filling", share: 0.6, category: "dairy" },
+    { ingredient: "Egg pasta dough", share: 0.4, category: "grain" },
+  ],
+  gnocchi: [
+    { ingredient: "Parmesan / sauce", share: 0.45, category: "dairy" },
+    { ingredient: "Wheat flour & potato dough", share: 0.55, category: "grain" },
+  ],
+  chicken_curry: [
+    { ingredient: "Chicken pieces", share: 0.85, category: "animal" },
+    { ingredient: "Onion, yogurt & spice gravy", share: 0.15, category: "plant" },
+  ],
+  samosa: [
+    { ingredient: "Spiced potato & green peas", share: 0.52, category: "plant" },
+    { ingredient: "Refined wheat pastry shell", share: 0.48, category: "grain" },
+  ],
+  pizza: [
+    { ingredient: "Mozzarella cheese", share: 0.62, category: "dairy" },
+    { ingredient: "Wheat pizza crust", share: 0.38, category: "grain" },
+  ],
+  hamburger: [
+    { ingredient: "Grilled patty", share: 0.72, category: "animal" },
+    { ingredient: "Burger bun & cheese", share: 0.28, category: "grain" },
+  ],
+  omelette: [
+    { ingredient: "Whole eggs", share: 0.88, category: "animal" },
+    { ingredient: "Cheese / vegetables", share: 0.12, category: "dairy" },
+  ],
+};
+
+const FAMILY_PROTEIN_TEMPLATE: Record<string, Array<{ ingredient: string; share: number; category: ProteinConstituent["category"] }>> = {
+  pasta: [
+    { ingredient: "Wheat pasta / noodles", share: 0.55, category: "grain" },
+    { ingredient: "Sauce / cheese / protein topping", share: 0.45, category: "dairy" },
+  ],
+  curry: [
+    { ingredient: "Primary protein / meat / paneer", share: 0.8, category: "animal" },
+    { ingredient: "Gravy & aromatics", share: 0.2, category: "plant" },
+  ],
+  meat: [{ ingredient: "Lean meat / beef / pork cut", share: 1.0, category: "animal" }],
+  poultry: [{ ingredient: "Chicken / poultry meat", share: 0.9, category: "animal" }, { ingredient: "Coating / glaze", share: 0.1, category: "grain" }],
+  seafood: [{ ingredient: "Fish / shellfish", share: 0.92, category: "animal" }, { ingredient: "Seasoning / batter", share: 0.08, category: "grain" }],
+  egg: [{ ingredient: "Whole eggs", share: 0.85, category: "animal" }, { ingredient: "Accompaniments", share: 0.15, category: "dairy" }],
+  dairy: [{ ingredient: "Milk / cheese / dairy", share: 1.0, category: "dairy" }],
+  legume: [{ ingredient: "Chickpeas / beans / soybeans", share: 0.85, category: "plant" }, { ingredient: "Herbs & spices", share: 0.15, category: "plant" }],
+  salad: [{ ingredient: "Cheese / dressing / nuts", share: 0.6, category: "dairy" }, { ingredient: "Leafy greens & vegetables", share: 0.4, category: "plant" }],
+  rice: [{ ingredient: "Meat / egg / seafood mix-ins", share: 0.65, category: "animal" }, { ingredient: "Cooked rice", share: 0.35, category: "grain" }],
+  sandwich: [{ ingredient: "Meat / cheese filling", share: 0.72, category: "animal" }, { ingredient: "Bread / roll", share: 0.28, category: "grain" }],
+  wrap: [{ ingredient: "Protein filling & beans", share: 0.75, category: "animal" }, { ingredient: "Tortilla / wrap", share: 0.25, category: "grain" }],
+  bread: [{ ingredient: "Wheat flour / bread", share: 0.7, category: "grain" }, { ingredient: "Butter / egg / cheese", share: 0.3, category: "dairy" }],
+  pastry: [{ ingredient: "Flour & grains", share: 0.6, category: "grain" }, { ingredient: "Milk & eggs", share: 0.4, category: "dairy" }],
+  dessert: [{ ingredient: "Milk / cream / eggs", share: 0.7, category: "dairy" }, { ingredient: "Flour / nuts", share: 0.3, category: "grain" }],
+  soup: [{ ingredient: "Broth protein / seafood / tofu", share: 0.75, category: "animal" }, { ingredient: "Vegetables / noodles", share: 0.25, category: "plant" }],
+};
+
+function buildProteinConstituents(
+  key: string,
+  family: string | undefined,
+  totalProtein: number
+): ProteinConstituent[] {
+  const template =
+    DISH_PROTEIN_TEMPLATE[key] ||
+    (family ? FAMILY_PROTEIN_TEMPLATE[family] : undefined) || [
+      { ingredient: "Primary dish ingredients", share: 1.0, category: "other" as const },
+    ];
+
+  return template.map((entry) => ({
+    ingredient: entry.ingredient,
+    proteinGrams: Math.round(totalProtein * entry.share * 10) / 10,
+    category: entry.category,
+  }));
+}
+
 function formatReadableFoodLabel(label: string): string {
   return label
     .split("_")
@@ -153,9 +246,12 @@ export function mapFood101PredictionToItem(
       fat: calc.fat,
       fiber: calc.fiber,
       confidenceScore,
+      proteinConstituents: buildProteinConstituents(normalizedKey, spec?.family, calc.protein),
       source: "verified_db",
     };
   }
+
+  const totalProtein = spec?.protein || 12;
 
   return {
     id: `item-${Date.now()}-${index}`,
@@ -165,11 +261,12 @@ export function mapFood101PredictionToItem(
     servingUnit: spec?.servingUnit || "serving",
     weightGrams: spec?.weightGrams || 200,
     calories: spec?.calories || 320,
-    protein: spec?.protein || 12,
+    protein: totalProtein,
     carbohydrates: spec?.carbs || 38,
     fat: spec?.fat || 13,
     fiber: spec?.fiber,
     confidenceScore,
+    proteinConstituents: buildProteinConstituents(normalizedKey, spec?.family, totalProtein),
     source: verifiedMatch ? "verified_db" : "ai_estimate",
   };
 }

@@ -40,6 +40,42 @@ export function NutritionReviewCard({
   const totalCarbs = Math.round(items.reduce((acc, curr) => acc + curr.carbohydrates, 0) * 10) / 10;
   const totalFat = Math.round(items.reduce((acc, curr) => acc + curr.fat, 0) * 10) / 10;
 
+  // Aggregate protein constituents across all detected items
+  const proteinBreakdown = (() => {
+    const map = new Map<string, { ingredient: string; proteinGrams: number; category?: string }>();
+    for (const item of items) {
+      if (item.proteinConstituents && item.proteinConstituents.length > 0) {
+        for (const pc of item.proteinConstituents) {
+          const key = pc.ingredient.trim().toLowerCase();
+          const prev = map.get(key);
+          if (prev) {
+            prev.proteinGrams = Math.round((prev.proteinGrams + pc.proteinGrams) * 10) / 10;
+          } else {
+            map.set(key, {
+              ingredient: pc.ingredient.trim(),
+              proteinGrams: pc.proteinGrams,
+              category: pc.category,
+            });
+          }
+        }
+      } else if (item.protein > 0) {
+        const key = item.foodName.trim().toLowerCase();
+        const prev = map.get(key);
+        if (prev) {
+          prev.proteinGrams = Math.round((prev.proteinGrams + item.protein) * 10) / 10;
+        } else {
+          map.set(key, {
+            ingredient: item.foodName.trim(),
+            proteinGrams: item.protein,
+          });
+        }
+      }
+    }
+    return Array.from(map.values())
+      .filter((entry) => entry.proteinGrams > 0)
+      .sort((a, b) => b.proteinGrams - a.proteinGrams);
+  })();
+
   const handleSaveMeal = async () => {
     if (items.length === 0) {
       setErrorMsg("Please add at least one food item before saving.");
@@ -110,6 +146,52 @@ export function NutritionReviewCard({
             <span className="text-[10px] text-[#78847C] block">g</span>
           </div>
         </div>
+
+        {/* Protein Constituents Breakdown */}
+        {proteinBreakdown.length > 0 && (
+          <div className="p-3.5 rounded-xl bg-[#E8F1E8]/55 border border-[#d6e5d6] space-y-2.5">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-bold text-[#173F35]">
+                Protein Constituents Breakdown
+              </span>
+              <span className="text-xs font-bold text-[#245B48]">{totalProtein}g total</span>
+            </div>
+
+            <div className="space-y-2">
+              {proteinBreakdown.map((entry) => {
+                const pct =
+                  totalProtein > 0
+                    ? Math.min(100, Math.round((entry.proteinGrams / totalProtein) * 100))
+                    : 0;
+                return (
+                  <div key={entry.ingredient} className="space-y-1">
+                    <div className="flex items-center justify-between text-xs">
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <span className="font-medium text-[#202B25] truncate">
+                          {entry.ingredient}
+                        </span>
+                        {entry.category && (
+                          <span className="text-[10px] uppercase tracking-wide px-1.5 py-0.5 rounded bg-white/80 text-[#78847C] border border-[#dbe2d8] shrink-0">
+                            {entry.category}
+                          </span>
+                        )}
+                      </div>
+                      <span className="font-bold text-[#173F35] shrink-0">
+                        {entry.proteinGrams}g ({pct}%)
+                      </span>
+                    </div>
+                    <div className="w-full h-1.5 bg-white rounded-full overflow-hidden">
+                      <div
+                        className="h-full bg-[#245B48] rounded-full transition-all"
+                        style={{ width: `${pct}%` }}
+                      />
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
 
         {/* Meal Details Form */}
         <div className="space-y-3 pt-2">

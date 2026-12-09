@@ -27,9 +27,11 @@ export default function MealScannerPage() {
     description?: string;
     mealTitle?: string;
     aiConfigured?: boolean;
+    fallbackReason?: string;
   } | null>(null);
 
   const [isLiveAiReady, setIsLiveAiReady] = useState<boolean>(true);
+  const [cloudVisionConfigured, setCloudVisionConfigured] = useState<boolean>(false);
 
   useEffect(() => {
     let active = true;
@@ -38,6 +40,7 @@ export default function MealScannerPage() {
       .then((data) => {
         if (!active || !data) return;
         setIsLiveAiReady(Boolean(data.configured));
+        setCloudVisionConfigured(Boolean(data.cloudVisionConfigured));
       })
       .catch(() => {
         if (!active) return;
@@ -51,11 +54,12 @@ export default function MealScannerPage() {
 
   const analyzePhoto = useCallback(async (imageBase64: string, info?: { name: string; type: string }) => {
     setIsAnalyzing(true);
-    setAnalyzingLabel("Identifying food items...");
+    setAnalyzingLabel("Identifying food items & protein constituents...");
     setAnalysisError(null);
 
     try {
       let handledByServer = false;
+      let fallbackReason: string | undefined;
 
       try {
         const res = await fetch("/api/analyze-meal", {
@@ -81,11 +85,13 @@ export default function MealScannerPage() {
             mealTitle: data.mealTitle,
             aiConfigured: true,
           });
+        } else if (data?.useLocalAI) {
+          fallbackReason = data.reason;
         } else if (!res.ok && !data?.useLocalAI) {
           throw new Error(data.error || "Failed to analyze meal photo.");
         }
       } catch (serverErr) {
-        // Fall through to built-in browser Food Vision AI if server AI isn't configured or unreachable
+        fallbackReason = (serverErr as Error)?.message;
         console.warn("Falling back to Built-in Food Vision AI:", serverErr);
       }
 
@@ -109,6 +115,7 @@ export default function MealScannerPage() {
           description: localResult.description,
           mealTitle: localResult.mealTitle,
           aiConfigured: true,
+          fallbackReason,
         });
       }
     } catch (err: unknown) {
@@ -180,7 +187,7 @@ export default function MealScannerPage() {
               {isLiveAiReady && (
                 <div className="inline-flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-full font-semibold border text-[#15803D] bg-[#DCFCE7] border-[#BBF7D0]">
                   <Radio className="w-3.5 h-3.5" />
-                  <span>Direct Live AI</span>
+                  <span>{cloudVisionConfigured ? "Cloud Vision AI" : "Direct Live AI"}</span>
                 </div>
               )}
 
@@ -248,15 +255,28 @@ export default function MealScannerPage() {
             {/* Left Column: Editable Foods List */}
             <div className="lg:col-span-7 bg-white rounded-2xl border border-[#E2E8E2] p-5 shadow-xs space-y-4">
               {analysisMeta && (
-                <div className="p-3 rounded-xl text-xs flex flex-wrap items-center justify-between gap-2 border bg-[#E8F1E8]/70 border-[#d6e5d6] text-[#173F35]">
-                  <div className="flex-1 min-w-0">
-                    <strong>Detection Status:</strong> {analysisMeta.description}
+                <div
+                  className={`p-3 rounded-xl text-xs space-y-1.5 border ${
+                    analysisMeta.provider !== "local_food_vision"
+                      ? "bg-[#E8F1E8]/70 border-[#d6e5d6] text-[#173F35]"
+                      : "bg-[#FEF3C7]/50 border-[#FDE68A] text-[#92400E]"
+                  }`}
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex-1 min-w-0">
+                      <strong>Detection Status:</strong> {analysisMeta.description}
+                    </div>
+                    <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-white border border-[#d6e5d6] text-[#173F35] shrink-0">
+                      {analysisMeta.provider !== "local_food_vision"
+                        ? analysisMeta.model || "Cloud Vision AI"
+                        : analysisMeta.model || "Food-101 Vision AI"}
+                    </span>
                   </div>
-                  <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-white border border-[#d6e5d6] text-[#173F35] shrink-0">
-                    {analysisMeta.provider === "gemini_vision"
-                      ? analysisMeta.model || "Gemini Vision"
-                      : analysisMeta.model || "Food-101 Vision AI"}
-                  </span>
+                  {analysisMeta.provider === "local_food_vision" && (
+                    <p className="text-[11px] opacity-90">
+                      Running offline Food-101 classifier (101 dish labels). For exact multi-item &amp; Indian ingredient detection, set <code>GROQ_API_KEY</code> (free at console.groq.com) or an active <code>GEMINI_API_KEY</code> in your server environment variables.
+                    </p>
+                  )}
                 </div>
               )}
 

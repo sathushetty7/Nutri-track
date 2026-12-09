@@ -82,6 +82,13 @@ export interface VerifiedFoodItem {
   isCommonIndianFood?: boolean;
 }
 
+export interface ProteinConstituent {
+  ingredient: string;
+  proteinGrams: number;
+  category?: "animal" | "dairy" | "plant" | "grain" | "other";
+  notes?: string;
+}
+
 export interface DetectedFoodItem {
   id: string;
   foodName: string;
@@ -95,6 +102,8 @@ export interface DetectedFoodItem {
   fat: number;
   fiber?: number;
   confidenceScore?: number;
+  visualNotes?: string;
+  proteinConstituents?: ProteinConstituent[];
   source: "verified_db" | "ai_estimate" | "custom";
 }
 

@@ -37,6 +37,12 @@ export function DetectedFoodList({ items, onChange }: DetectedFoodListProps) {
         merged.protein = Math.round(item.protein * factor * 10) / 10;
         merged.carbohydrates = Math.round(item.carbohydrates * factor * 10) / 10;
         merged.fat = Math.round(item.fat * factor * 10) / 10;
+        if (item.proteinConstituents && item.proteinConstituents.length > 0) {
+          merged.proteinConstituents = item.proteinConstituents.map((pc) => ({
+            ...pc,
+            proteinGrams: Math.round(pc.proteinGrams * factor * 10) / 10,
+          }));
+        }
       }
 
       return merged;
@@ -175,6 +181,29 @@ export function DetectedFoodList({ items, onChange }: DetectedFoodListProps) {
                       <span className="text-[#D97706]">{item.fat}g F</span>
                     </div>
                   </div>
+
+                  {item.visualNotes && (
+                    <p className="text-[11px] text-[#78847C] mt-1.5 leading-snug">
+                      {item.visualNotes}
+                    </p>
+                  )}
+
+                  {item.proteinConstituents && item.proteinConstituents.length > 0 && (
+                    <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+                      <span className="text-[10px] font-bold uppercase tracking-wide text-[#245B48]">
+                        Protein Sources:
+                      </span>
+                      {item.proteinConstituents.map((pc, idx) => (
+                        <span
+                          key={`${item.id}-pc-${idx}`}
+                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#E8F1E8]/80 border border-[#d6e5d6] text-[11px] text-[#173F35]"
+                        >
+                          <span className="font-medium">{pc.ingredient}</span>
+                          <span className="font-bold text-[#245B48]">{pc.proteinGrams}g</span>
+                        </span>
+                      ))}
+                    </div>
+                  )}
                 </div>
 
                 <div className="flex items-center justify-end gap-1.5 shrink-0 self-end sm:self-center">
