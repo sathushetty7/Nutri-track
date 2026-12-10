@@ -2,6 +2,7 @@
 
 import React from "react";
 import { Button } from "../ui/Button";
+import { formatLocalDateString, shiftLocalDate } from "@/lib/utils";
 import { ChevronLeft, ChevronRight, Calendar as CalendarIcon } from "lucide-react";
 
 interface DateNavigatorProps {
@@ -11,19 +12,15 @@ interface DateNavigatorProps {
 
 export function DateNavigator({ selectedDate, onChange }: DateNavigatorProps) {
   const currentDateObj = new Date(selectedDate + "T00:00:00");
-  const todayStr = new Date().toISOString().split("T")[0];
+  const todayStr = formatLocalDateString();
   const isToday = selectedDate === todayStr;
 
   const handlePrevDay = () => {
-    const prev = new Date(currentDateObj);
-    prev.setDate(prev.getDate() - 1);
-    onChange(prev.toISOString().split("T")[0]);
+    onChange(shiftLocalDate(selectedDate, -1));
   };
 
   const handleNextDay = () => {
-    const next = new Date(currentDateObj);
-    next.setDate(next.getDate() + 1);
-    onChange(next.toISOString().split("T")[0]);
+    onChange(shiftLocalDate(selectedDate, 1));
   };
 
   const handleSetToday = () => {

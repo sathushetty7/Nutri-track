@@ -9,35 +9,49 @@ import { SmartSuggestions } from "@/components/dashboard/SmartSuggestions";
 import { getCurrentUser } from "@/lib/services/authService";
 import { getUserProfile, getUserNutritionGoals } from "@/lib/services/profileService";
 import { getMealsByDate, getWeeklyNutritionStats, WeeklyStatItem } from "@/lib/services/mealService";
+import {
+  getHydrationForDate,
+  addHydrationMl,
+  DailyHydrationLog,
+} from "@/lib/services/hydrationService";
+import { formatLocalDateString } from "@/lib/utils";
 import { Meal, NutritionGoal, UserProfile } from "@/types/nutrition";
 import { ManualFoodModal } from "@/components/scanner/ManualFoodModal";
 
 export default function DashboardPage() {
+  const [userId, setUserId] = useState<string>("demo-user-101");
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [goals, setGoals] = useState<NutritionGoal | null>(null);
   const [todayMeals, setTodayMeals] = useState<Meal[]>([]);
   const [weeklyStats, setWeeklyStats] = useState<WeeklyStatItem[]>([]);
+  const [hydration, setHydration] = useState<DailyHydrationLog | undefined>(undefined);
   const [isLoading, setIsLoading] = useState(true);
   const [isQuickAddOpen, setIsQuickAddOpen] = useState(false);
 
   const loadDashboardData = useCallback(async () => {
     try {
       const session = await getCurrentUser();
-      const userId = session.user?.id || "demo-user-101";
+      const activeUserId = session.user?.id || "demo-user-101";
+      setUserId(activeUserId);
 
-      const todayStr = new Date().toISOString().split("T")[0];
+      const todayStr = formatLocalDateString();
 
-      const [profData, goalsData, mealsData, statsData] = await Promise.all([
-        getUserProfile(userId),
-        getUserNutritionGoals(userId),
-        getMealsByDate(userId, todayStr),
-        getWeeklyNutritionStats(userId, 2150),
+      const [profData, goalsData, mealsData] = await Promise.all([
+        getUserProfile(activeUserId),
+        getUserNutritionGoals(activeUserId),
+        getMealsByDate(activeUserId, todayStr),
       ]);
+
+      const statsData = await getWeeklyNutritionStats(
+        activeUserId,
+        goalsData.caloriesTarget || 2150
+      );
 
       setProfile(profData);
       setGoals(goalsData);
       setTodayMeals(mealsData);
       setWeeklyStats(statsData);
+      setHydration(getHydrationForDate(activeUserId, todayStr));
     } finally {
       setIsLoading(false);
     }
@@ -51,6 +65,11 @@ export default function DashboardPage() {
     window.addEventListener("nutritrack_meal_updated", handleUpdate);
     return () => window.removeEventListener("nutritrack_meal_updated", handleUpdate);
   }, [loadDashboardData]);
+
+  const handleAdjustHydration = (deltaMl: number) => {
+    const updated = addHydrationMl(userId, deltaMl, formatLocalDateString());
+    setHydration(updated);
+  };
 
   if (isLoading || !goals) {
     return (
@@ -67,20 +86,30 @@ export default function DashboardPage() {
   const consumedProtein = Math.round(todayMeals.reduce((sum, m) => sum + m.totalProtein, 0) * 10) / 10;
   const consumedCarbs = Math.round(todayMeals.reduce((sum, m) => sum + m.totalCarbs, 0) * 10) / 10;
   const consumedFat = Math.round(todayMeals.reduce((sum, m) => sum + m.totalFat, 0) * 10) / 10;
+  const consumedFiber =
+    Math.round(
+      todayMeals.reduce(
+        (sum, m) => sum + (m.items || []).reduce((itemSum, it) => itemSum + (it.fiber || 0), 0),
+        0
+      ) * 10
+    ) / 10;
 
   return (
     <AppShell title="Dashboard">
       <div className="space-y-6">
-        {/* 1. Daily Overview with Macro Progress Rings */}
+        {/* 1. Daily Overview with Macro Progress Rings, Fiber & Hydration */}
         <NutritionOverview
           consumed={{
             calories: consumedCalories,
             protein: consumedProtein,
             carbs: consumedCarbs,
             fat: consumedFat,
+            fiber: consumedFiber,
           }}
           goals={goals}
           userName={profile?.fullName?.split(" ")[0] || "there"}
+          hydration={hydration}
+          onAdjustHydration={handleAdjustHydration}
         />
 
         {/* 2. Today's Meals Timeline & Quick Food Log */}
@@ -100,7 +129,7 @@ export default function DashboardPage() {
           }}
         />
 
-        {/* 4. Smart Supportive Recommendations */}
+        {/* 4. Smart Supportive Recommendations (diet & allergy filtered) */}
         <SmartSuggestions
           consumed={{
             calories: consumedCalories,
@@ -109,6 +138,8 @@ export default function DashboardPage() {
             fat: consumedFat,
           }}
           goals={goals}
+          dietaryPreference={profile?.dietaryPreference}
+          allergies={profile?.allergies}
         />
       </div>
 

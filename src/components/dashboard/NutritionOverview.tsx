@@ -5,8 +5,9 @@ import { Card, CardContent } from "../ui/Card";
 import { MacroRing } from "../ui/MacroRing";
 import { ProgressBar } from "../ui/ProgressBar";
 import { NutritionGoal } from "@/types/nutrition";
+import { DailyHydrationLog } from "@/lib/services/hydrationService";
 import { getEncouragingFeedback } from "@/lib/utils/nutritionCalculator";
-import { Flame, Sparkles } from "lucide-react";
+import { Flame, Sparkles, Droplets, Plus, Minus } from "lucide-react";
 
 interface NutritionOverviewProps {
   consumed: {
@@ -14,14 +15,25 @@ interface NutritionOverviewProps {
     protein: number;
     carbs: number;
     fat: number;
+    fiber?: number;
   };
   goals: NutritionGoal;
   userName?: string;
+  hydration?: DailyHydrationLog;
+  onAdjustHydration?: (deltaMl: number) => void;
 }
 
-export function NutritionOverview({ consumed, goals, userName = "there" }: NutritionOverviewProps) {
+export function NutritionOverview({
+  consumed,
+  goals,
+  userName = "there",
+  hydration,
+  onAdjustHydration,
+}: NutritionOverviewProps) {
   const remainingCalories = Math.max(0, goals.caloriesTarget - consumed.calories);
   const feedback = getEncouragingFeedback(consumed.calories, goals.caloriesTarget);
+  const fiberTarget = goals.fiberTarget || 30;
+  const consumedFiber = consumed.fiber || 0;
 
   return (
     <Card className="overflow-hidden border border-[#E2E8E2]">
@@ -107,7 +119,7 @@ export function NutritionOverview({ consumed, goals, userName = "there" }: Nutri
         </div>
 
         {/* Detailed Horizontal Breakdown */}
-        <div className="mt-6 pt-5 border-t border-[#EDF2EC] grid grid-cols-1 sm:grid-cols-3 gap-5">
+        <div className="mt-6 pt-5 border-t border-[#EDF2EC] grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
           <div>
             <div className="flex justify-between text-xs font-semibold text-[#202B25] mb-1">
               <span>Protein Target</span>
@@ -152,7 +164,75 @@ export function NutritionOverview({ consumed, goals, userName = "there" }: Nutri
               height="md"
             />
           </div>
+
+          <div>
+            <div className="flex justify-between text-xs font-semibold text-[#202B25] mb-1">
+              <span>Dietary Fiber</span>
+              <span className="text-[#15803D]">
+                {consumedFiber}g / {fiberTarget}g
+              </span>
+            </div>
+            <ProgressBar
+              value={consumedFiber}
+              max={fiberTarget}
+              color="#15803D"
+              height="md"
+            />
+          </div>
         </div>
+
+        {/* Daily Hydration Tracker */}
+        {hydration && onAdjustHydration && (
+          <div className="mt-5 p-4 rounded-xl bg-[#F0F9FF]/70 border border-[#BAE6FD] flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="flex items-center gap-3 flex-1 min-w-0">
+              <div className="w-10 h-10 rounded-xl bg-[#0284C7]/15 text-[#0284C7] flex items-center justify-center shrink-0">
+                <Droplets className="w-5 h-5" />
+              </div>
+              <div className="flex-1 min-w-0">
+                <div className="flex items-center justify-between text-xs font-semibold text-[#0C4A6E] mb-1">
+                  <span>Daily Hydration ({Math.round(hydration.intakeMl / 250)} glasses)</span>
+                  <span>
+                    {(hydration.intakeMl / 1000).toFixed(2)}L / {(hydration.targetMl / 1000).toFixed(1)}L
+                  </span>
+                </div>
+                <ProgressBar
+                  value={hydration.intakeMl}
+                  max={hydration.targetMl}
+                  color="#0284C7"
+                  height="sm"
+                />
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2 shrink-0 self-end sm:self-center">
+              <button
+                type="button"
+                onClick={() => onAdjustHydration(-250)}
+                disabled={hydration.intakeMl <= 0}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white border border-[#BAE6FD] text-xs font-semibold text-[#0369A1] hover:bg-[#E0F2FE] disabled:opacity-40 transition-colors"
+              >
+                <Minus className="w-3.5 h-3.5" />
+                250ml
+              </button>
+              <button
+                type="button"
+                onClick={() => onAdjustHydration(250)}
+                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#0284C7] text-white text-xs font-semibold hover:bg-[#0369A1] transition-colors shadow-xs"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                Glass (250ml)
+              </button>
+              <button
+                type="button"
+                onClick={() => onAdjustHydration(500)}
+                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-white border border-[#BAE6FD] text-xs font-semibold text-[#0369A1] hover:bg-[#E0F2FE] transition-colors"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                500ml
+              </button>
+            </div>
+          </div>
+        )}
       </CardContent>
     </Card>
   );

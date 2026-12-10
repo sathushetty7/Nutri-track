@@ -8,6 +8,7 @@ import { Badge } from "../ui/Badge";
 import { RecipeMatchResult, MealType } from "@/types/nutrition";
 import { createMeal } from "@/lib/services/mealService";
 import { getCurrentUser } from "@/lib/services/authService";
+import { formatLocalDateString } from "@/lib/utils";
 import {
   Clock,
   ChefHat,
@@ -42,7 +43,7 @@ export function RecipeDetailModal({
       const session = await getCurrentUser();
       const userId = session.user?.id || "demo-user-101";
 
-      const today = new Date().toISOString().split("T")[0];
+      const today = formatLocalDateString();
 
       await createMeal(userId, {
         mealName: recipe.name,

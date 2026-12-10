@@ -7,7 +7,8 @@ import { Card, CardHeader, CardContent } from "../ui/Card";
 import { Badge } from "../ui/Badge";
 import { Button } from "../ui/Button";
 import { CURATED_RECIPES } from "@/lib/database/recipesCatalog";
-import { NutritionGoal } from "@/types/nutrition";
+import { matchRecipesWithIngredients } from "@/lib/services/recipeMatcher";
+import { DietaryPreference, NutritionGoal } from "@/types/nutrition";
 import { Lightbulb, ArrowRight, ShieldCheck } from "lucide-react";
 
 interface SmartSuggestionsProps {
@@ -18,17 +19,42 @@ interface SmartSuggestionsProps {
     fat: number;
   };
   goals: NutritionGoal;
+  dietaryPreference?: DietaryPreference;
+  allergies?: string[];
 }
 
-export function SmartSuggestions({ consumed, goals }: SmartSuggestionsProps) {
+export function SmartSuggestions({
+  consumed,
+  goals,
+  dietaryPreference,
+  allergies = [],
+}: SmartSuggestionsProps) {
   // Determine if user has a nutrient gap (e.g. protein below target)
   const proteinGap = goals.proteinTarget - consumed.protein;
   const isLowProtein = proteinGap > 25;
 
+  // Strictly filter out allergen conflicts & respect user's dietary preference
+  const safeRecipes = matchRecipesWithIngredients(
+    [],
+    {
+      dietaryPreference,
+      userAllergies: allergies,
+    },
+    CURATED_RECIPES
+  ).map((m) => m.recipe);
+
   // Pick top recommendations matching needs
-  const suggestedRecipes = isLowProtein
-    ? CURATED_RECIPES.filter((r) => r.proteinPerServing >= 16).slice(0, 2)
-    : CURATED_RECIPES.filter((r) => r.dietaryTags.includes("balanced")).slice(0, 2);
+  const highProteinSafe = safeRecipes.filter((r) => r.proteinPerServing >= 16);
+  const balancedSafe = safeRecipes.filter((r) => r.dietaryTags.includes("balanced"));
+  const suggestedRecipes = (
+    isLowProtein
+      ? highProteinSafe.length > 0
+        ? highProteinSafe
+        : safeRecipes
+      : balancedSafe.length > 0
+        ? balancedSafe
+        : safeRecipes
+  ).slice(0, 2);
 
   return (
     <Card className="border border-[#E2E8E2]">

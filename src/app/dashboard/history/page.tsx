@@ -7,13 +7,12 @@ import { MealFilterBar } from "@/components/history/MealFilterBar";
 import { HistoryMealCard } from "@/components/history/HistoryMealCard";
 import { getAllMeals, deleteMeal } from "@/lib/services/mealService";
 import { getCurrentUser } from "@/lib/services/authService";
+import { formatLocalDateString } from "@/lib/utils";
 import { Meal, MealType } from "@/types/nutrition";
 import { BookOpen, Utensils, Flame, Sparkles } from "lucide-react";
 
 export default function HistoryPage() {
-  const [selectedDate, setSelectedDate] = useState(
-    new Date().toISOString().split("T")[0]
-  );
+  const [selectedDate, setSelectedDate] = useState(() => formatLocalDateString());
   const [selectedType, setSelectedType] = useState<MealType | "all">("all");
   const [searchQuery, setSearchQuery] = useState("");
   const [allMeals, setAllMeals] = useState<Meal[]>([]);

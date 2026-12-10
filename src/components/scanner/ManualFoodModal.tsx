@@ -7,6 +7,7 @@ import { searchFoodDatabase, calculateNutritionFromGrams } from "@/lib/database/
 import { VerifiedFoodItem, MealType } from "@/types/nutrition";
 import { createMeal } from "@/lib/services/mealService";
 import { getCurrentUser } from "@/lib/services/authService";
+import { formatLocalDateString } from "@/lib/utils";
 import { Search, Plus, Check } from "lucide-react";
 
 interface ManualFoodModalProps {
@@ -43,7 +44,7 @@ export function ManualFoodModal({ isOpen, onClose, onFoodAdded }: ManualFoodModa
       const session = await getCurrentUser();
       const userId = session.user?.id || "demo-user-101";
 
-      const today = new Date().toISOString().split("T")[0];
+      const today = formatLocalDateString();
 
       await createMeal(userId, {
         mealName: selectedFood.name,

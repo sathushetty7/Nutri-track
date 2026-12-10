@@ -5,11 +5,13 @@ import Image from "next/image";
 import { Button } from "../ui/Button";
 import { CameraCapture } from "./CameraCapture";
 import { LiveAICamera, LiveScanResult } from "./LiveAICamera";
-import { UploadCloud, Camera, RefreshCw, Trash2, AlertCircle, Sparkles, Radio } from "lucide-react";
+import { BarcodeScanner, BarcodeScanResult } from "./BarcodeScanner";
+import { UploadCloud, Camera, RefreshCw, Trash2, AlertCircle, Sparkles, Radio, Barcode } from "lucide-react";
 
 interface ImageUploaderProps {
   onImageSelected: (base64: string, fileInfo?: { name: string; type: string }) => void;
   onLiveScanResult: (result: LiveScanResult) => void;
+  onBarcodeResult: (result: BarcodeScanResult) => void;
   onClear: () => void;
   selectedImage: string | null;
   isAnalyzing: boolean;
@@ -19,12 +21,13 @@ interface ImageUploaderProps {
 export function ImageUploader({
   onImageSelected,
   onLiveScanResult,
+  onBarcodeResult,
   onClear,
   selectedImage,
   isAnalyzing,
   analyzingLabel,
 }: ImageUploaderProps) {
-  const [captureMode, setCaptureMode] = useState<"none" | "camera" | "live">("none");
+  const [captureMode, setCaptureMode] = useState<"none" | "camera" | "live" | "barcode">("none");
   const [dragActive, setDragActive] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -72,6 +75,18 @@ export function ImageUploader({
       setDragActive(false);
     }
   };
+
+  if (captureMode === "barcode") {
+    return (
+      <BarcodeScanner
+        onBarcodeResult={(result) => {
+          setCaptureMode("none");
+          onBarcodeResult(result);
+        }}
+        onCancel={() => setCaptureMode("none")}
+      />
+    );
+  }
 
   if (captureMode === "live") {
     return (
@@ -217,6 +232,15 @@ export function ImageUploader({
               leftIcon={<Camera className="w-4 h-4" />}
             >
               Take Photo
+            </Button>
+
+            <Button
+              variant="outline"
+              size="md"
+              onClick={() => setCaptureMode("barcode")}
+              leftIcon={<Barcode className="w-4 h-4" />}
+            >
+              Scan Barcode
             </Button>
           </div>
 

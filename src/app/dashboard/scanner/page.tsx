@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { AppShell } from "@/components/layout/AppShell";
 import { ImageUploader } from "@/components/scanner/ImageUploader";
 import { LiveScanResult } from "@/components/scanner/LiveAICamera";
+import { BarcodeScanResult } from "@/components/scanner/BarcodeScanner";
 import { DetectedFoodList } from "@/components/scanner/DetectedFoodList";
 import { NutritionReviewCard } from "@/components/scanner/NutritionReviewCard";
 import { classifyMealImageLocally } from "@/lib/ai/localFoodVision";
@@ -151,6 +152,20 @@ export default function MealScannerPage() {
     });
   };
 
+  const handleBarcodeResult = (result: BarcodeScanResult) => {
+    setSelectedImage(result.imageUrl || null);
+    setFileInfo(undefined);
+    setDetectedItems([result.item]);
+    setAnalysisError(null);
+    setAnalysisMeta({
+      provider: "openfoodfacts_barcode",
+      model: `Barcode ${result.barcode}`,
+      description: `Matched packaged product "${result.item.foodName}" via Open Food Facts.`,
+      mealTitle: result.item.foodName,
+      aiConfigured: true,
+    });
+  };
+
   const handleClearImage = () => {
     setSelectedImage(null);
     setFileInfo(undefined);
@@ -205,6 +220,7 @@ export default function MealScannerPage() {
             selectedImage={selectedImage}
             onImageSelected={handleImageSelected}
             onLiveScanResult={handleLiveScanResult}
+            onBarcodeResult={handleBarcodeResult}
             onClear={handleClearImage}
             isAnalyzing={isAnalyzing}
             analyzingLabel={analyzingLabel}

@@ -1,23 +1,15 @@
 import { createClient, isSupabaseConfigured } from "../supabase/client";
 import { Meal, MealType } from "@/types/nutrition";
+import { formatLocalDateString, shiftLocalDate } from "@/lib/utils";
 
 const DEMO_MEALS_KEY = "nutritrack_demo_meals";
 
 function getTodayDateString(): string {
-  const d = new Date();
-  const year = d.getFullYear();
-  const month = String(d.getMonth() + 1).padStart(2, "0");
-  const day = String(d.getDate()).padStart(2, "0");
-  return `${year}-${month}-${day}`;
+  return formatLocalDateString();
 }
 
 function getPastDateString(daysAgo: number): string {
-  const d = new Date();
-  d.setDate(d.getDate() - daysAgo);
-  const year = d.getFullYear();
-  const month = String(d.getMonth() + 1).padStart(2, "0");
-  const day = String(d.getDate()).padStart(2, "0");
-  return `${year}-${month}-${day}`;
+  return shiftLocalDate(getTodayDateString(), -daysAgo);
 }
 
 const INITIAL_SEED_MEALS: Meal[] = [

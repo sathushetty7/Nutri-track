@@ -6,6 +6,7 @@ import { Button } from "../ui/Button";
 import { DetectedFoodItem, MealType } from "@/types/nutrition";
 import { createMeal } from "@/lib/services/mealService";
 import { getCurrentUser } from "@/lib/services/authService";
+import { compressImageDataUrl, formatLocalDateString } from "@/lib/utils";
 import { Check, AlertTriangle, Clock, Calendar } from "lucide-react";
 
 interface NutritionReviewCardProps {
@@ -28,7 +29,7 @@ export function NutritionReviewCard({
   const [customMealName, setCustomMealName] = useState<string | null>(null);
   const mealName = customMealName !== null ? customMealName : suggestedMealName || "Home-Cooked Meal";
   const [mealType, setMealType] = useState<MealType>("lunch");
-  const [mealDate, setMealDate] = useState(new Date().toISOString().split("T")[0]);
+  const [mealDate, setMealDate] = useState(() => formatLocalDateString());
   const [mealTime, setMealTime] = useState(
     new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false })
   );
@@ -39,6 +40,7 @@ export function NutritionReviewCard({
   const totalProtein = Math.round(items.reduce((acc, curr) => acc + curr.protein, 0) * 10) / 10;
   const totalCarbs = Math.round(items.reduce((acc, curr) => acc + curr.carbohydrates, 0) * 10) / 10;
   const totalFat = Math.round(items.reduce((acc, curr) => acc + curr.fat, 0) * 10) / 10;
+  const totalFiber = Math.round(items.reduce((acc, curr) => acc + (curr.fiber || 0), 0) * 10) / 10;
 
   // Aggregate protein constituents across all detected items
   const proteinBreakdown = (() => {
@@ -87,11 +89,12 @@ export function NutritionReviewCard({
     try {
       const session = await getCurrentUser();
       const userId = session.user?.id || "demo-user-101";
+      const compactImageUrl = imageUrl ? await compressImageDataUrl(imageUrl, 480, 0.72) : undefined;
 
       const result = await createMeal(userId, {
         mealName: mealName || "Scanned Meal",
         mealType,
-        mealImageUrl: imageUrl,
+        mealImageUrl: compactImageUrl,
         mealDate,
         mealTime,
         totalCalories,
@@ -124,7 +127,7 @@ export function NutritionReviewCard({
 
       <CardContent className="p-5 space-y-4">
         {/* Macro Totals Highlight Grid */}
-        <div className="grid grid-cols-4 gap-2 text-center bg-[#F8F7F1] p-3.5 rounded-xl border border-[#EDF2EC]">
+        <div className="grid grid-cols-5 gap-2 text-center bg-[#F8F7F1] p-3.5 rounded-xl border border-[#EDF2EC]">
           <div>
             <span className="block text-[10px] uppercase font-bold text-[#78847C]">Calories</span>
             <span className="text-lg font-bold text-[#173F35]">{totalCalories}</span>
@@ -143,6 +146,11 @@ export function NutritionReviewCard({
           <div>
             <span className="block text-[10px] uppercase font-bold text-[#78847C]">Fat</span>
             <span className="text-lg font-bold text-[#D97706]">{totalFat}</span>
+            <span className="text-[10px] text-[#78847C] block">g</span>
+          </div>
+          <div>
+            <span className="block text-[10px] uppercase font-bold text-[#78847C]">Fiber</span>
+            <span className="text-lg font-bold text-[#15803D]">{totalFiber}</span>
             <span className="text-[10px] text-[#78847C] block">g</span>
           </div>
         </div>
